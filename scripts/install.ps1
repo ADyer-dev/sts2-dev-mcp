@@ -41,8 +41,12 @@ if (-not $SkipBuild) {
 }
 if (-not (Test-Path $dll)) { throw "Build output missing: $dll" }
 
-# replace any previous registration so the path and env stay current
-& claude mcp remove sts2-dev-mcp --scope $Scope 2>$null | Out-Null
+# replace any previous registration so the path and env stay current. windows powershell 5.1 turns a native
+# command's stderr into a terminating error under Stop, and `remove` complains when nothing is registered yet
+$previous = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& claude mcp remove sts2-dev-mcp --scope $Scope 2>&1 | Out-Null
+$ErrorActionPreference = $previous
 & claude mcp add sts2-dev-mcp --scope $Scope --env "STS2MODS_ROOT=$root" -- dotnet $dll
 if ($LASTEXITCODE -ne 0) { throw "claude mcp add failed (exit $LASTEXITCODE)" }
 
