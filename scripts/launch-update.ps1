@@ -28,6 +28,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $repo 'dist'
 $current = Join-Path $dist 'current.txt'
 $remote = if ($env:STS2_DEV_MCP_REPO) { $env:STS2_DEV_MCP_REPO } else { 'ADyer-dev/sts2-dev-mcp' }
+# fetched builds kept on disk; independent of the five releases the workflow keeps on github
 $keep = 3
 New-Item -ItemType Directory -Force $dist | Out-Null
 
@@ -40,7 +41,7 @@ function Get-LocalReleases {
 $local = Join-Path $dist 'local\Sts2DevMcp.dll'
 if ($env:STS2_DEV_MCP_LOCAL -eq '1') {
     if (Test-Path $local) { Set-Current $local }
-    Write-Log 'STS2_DEV_MCP_LOCAL=1 but dist/local is missing; run scripts/install.ps1 -Build'
+    else { Write-Log 'STS2_DEV_MCP_LOCAL=1 but dist/local is missing; run scripts/install.ps1 -Build' }
 }
 
 # ask github for the newest release tag; any failure (offline, gh missing, no release yet) falls through
