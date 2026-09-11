@@ -57,16 +57,21 @@ def check(name, args=None, expect=None):
     elif expect is not None and expect not in text:
         print(f'FAIL {name}: expected {expect!r} in result'); failed += 1
 
-check('env_detect_paths')
-check('env_game_version')
+paths = call('env_detect_paths')
+if paths is None: failed += 1
+# the server's own workspace root, so the cleanup below finds the log even from a worktree or with STS2MODS_ROOT set
+workspace_root = json.loads(paths)['workspaceRoot'] if paths else os.path.dirname(root)
+check('env_game_version', expect='"branches":[')
 check('env_baselib_version')
 check('env_check_prerequisites')
 check('ref_get_type', {'fullTypeName': 'MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapDrawings'})
 check('ref_get_type', {'fullTypeName': 'NMapDrawingInput'})
 check('ref_get_type', {'fullTypeName': 'AbstractModel'})
+check('ref_get_type', {'fullTypeName': 'AbstractModel', 'branch': 'main'}, expect='"branch":"main"')
 check('ref_inspect_pck', {'filter': '^localization/eng/', 'limit': 5})
 check('ref_search_localization', {'filter': r'^localization/eng/potions\.json$', 'extract': True})
 check('ref_diff_versions')
+check('ref_diff_versions', {'branchA': 'main', 'branchB': 'main'}, expect='main-v')
 check('knowledge_search_guides', {'query': 'id rule', 'limit': 3})
 check('knowledge_get_guide_section', {'docFile': '03'})
 check('knowledge_get_guide_section', {'docFile': '03', 'heading': 'id rule'})
@@ -74,6 +79,7 @@ check('knowledge_record_friction', {'title': 'smoke test entry', 'category': 'ot
 check('knowledge_list_friction', {'limit': 2})
 check('compendium_overview')
 check('compendium_get', {'kind': 'card', 'name': 'Backflip'})
+check('compendium_get', {'kind': 'card', 'name': 'Backflip', 'branch': 'main'}, expect='"branch":"main"')
 check('compendium_get', {'kind': 'monster', 'name': 'LeafSlimeS'}, expect='"ai":{')
 check('compendium_get', {'kind': 'card', 'name': 'Wound'}, expect='"rendered":"Unplayable."')
 check('compendium_search', {'query': 'vulnerable', 'kind': 'card', 'character': 'Ironclad', 'limit': 3})
@@ -87,9 +93,13 @@ if refresh: check('ref_refresh_decompiled')
 proc.stdin.close(); proc.wait(timeout=10)
 
 # remove the entry this run wrote so the shared log only holds real friction
-log = os.path.join(os.path.dirname(root), '.claude', 'friction-log.jsonl')
+log = os.path.join(workspace_root, '.claude', 'friction-log.jsonl')
 if os.path.exists(log):
-    kept = [l for l in open(log, encoding='utf-8') if '"title":"smoke test entry"' not in l]
-    open(log, 'w', encoding='utf-8').writelines(kept)
+    lines = open(log, encoding='utf-8', newline='').readlines()
+    kept = [l for l in lines if '"title":"smoke test entry"' not in l]
+    open(log, 'w', encoding='utf-8', newline='').writelines(kept)
+    print(f'friction log: removed {len(lines) - len(kept)} smoke entry(ies) from {log}')
+else:
+    print(f'friction log not found at {log}; smoke entry not cleaned up')
 print('stderr tail:', proc.stderr.read()[-400:].strip())
 sys.exit(1 if failed else 0)

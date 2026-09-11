@@ -29,13 +29,13 @@ Working on the server itself: `scripts/install.ps1 -Build` publishes the checkou
 |---|---|
 | `env_detect_paths` | game folder, data folder, mods folder, Workshop folder, release info, reference status |
 | `env_check_prerequisites` | the check-env table plus ilspycmd and git |
-| `env_game_version` | release_info.json of the installed game vs the decompiled reference |
+| `env_game_version` | release_info.json of every installed branch (Steam, `STS2_BRANCH_PATHS`, `game-branches/`) vs its decompiled reference, plus the default branch |
 | `env_baselib_version` | installed BaseLib version; optionally whether a manifest's min_version is satisfied |
 | `ref_get_type` | decompiled C# of one type from the local reference repo |
 | `ref_inspect_pck` | file listing of the game's pck or a mod's pck |
 | `ref_search_localization` | matching localization tables in the pck, optionally extracted |
-| `ref_refresh_decompiled` | re-decompiles and tags the current game version |
-| `ref_diff_versions` | diff between two decompiled versions |
+| `ref_refresh_decompiled` | re-decompiles and tags one branch's installed version (`branch`, or `all`) |
+| `ref_diff_versions` | diff between two decompiled versions or branches (`tagA`/`tagB`, or `branchA`/`branchB` for their newest tags) |
 | `knowledge_record_friction` | appends an entry to `.claude/friction-log.jsonl` at the workspace root |
 | `knowledge_list_friction` | lists entries, filterable |
 | `knowledge_get_guide_section` | one section of a guide chapter |
@@ -52,9 +52,23 @@ Working on the server itself: `scripts/install.ps1 -Build` publishes the checkou
 
 Every env and ref result carries `referenceStatus` (`current`, `stale`, `missing`, `game-not-found`) so an agent knows when a signature may have changed since the last decompile.
 
+## Branches
+
+Slay the Spire 2 ships a live branch and a beta branch, and a mod has to stay correct against both. The reference repo stores each branch in its own folder (`decompiled/main`, `decompiled/<beta>`) with tags `<branch>-<version>`, and every `ref_*` and `compendium_*` tool takes `branch`, defaulting to `main` (the live branch) whenever it is installed or decompiled. `env_game_version` lists every branch the machine knows with its install, version and reference freshness.
+
+Steam keeps one branch installed, so a second branch comes from SteamCMD without touching the Steam client:
+
+```
+powershell -File scripts/fetch-branch.ps1 -Beta beta -Username <steam account>   # first run asks for password and Steam Guard
+powershell -File scripts/refresh-branches.ps1                                    # decompile every installed branch whose reference is stale
+powershell -File scripts/refresh-branches.ps1 -Fetch -Register -At 04:00          # and do that daily (plus at logon) as a scheduled task
+```
+
+`fetch-branch.ps1` downloads into `<root>/game-branches/<branch>/` (self-ignored by a `.gitignore` it writes) and records the beta name and account in `branch.json` so the scheduled refresh can repeat the download. A branch installed elsewhere can be listed in `STS2_BRANCH_PATHS` (semicolon-separated game folders). Localization is extracted per branch into `.cache/pck/SlayTheSpire2[-<branch>]`, and the compendium cache is per branch and version, so a session can ask about both without rebuilding either. The Steam client's own install is only ever read; switching it between branches stays a manual choice in the Steam UI, and `env_game_version` shows which branch it is on.
+
 ## Compendium
 
-`compendium_*` tools answer "what is in the game" without opening decompiled files: every model under `MegaCrit.Sts2.Core.Models.*` is read once with Roslyn (syntax only) and joined to the English localization tables from the pck. The result is cached at `decompiled/<branch>/<version>.compendium.json` and rebuilt when the extractor version changes, when `compendium_refresh` is called, or after `ref_refresh_decompiled` produces a new version. The build takes about two seconds.
+`compendium_*` tools answer "what is in the game" without opening decompiled files: every model under `MegaCrit.Sts2.Core.Models.*` is read once with Roslyn (syntax only) and joined to the English localization tables from the pck. The result is cached at `decompiled/<branch>/<version>.compendium.json` (one per branch, all loaded ones kept in memory) and rebuilt when the extractor version changes, when `compendium_refresh` is called, or after `ref_refresh_decompiled` produces a new version. Every `compendium_*` tool takes `branch`; the source block of each answer names the branch and version it came from. The build takes about two seconds.
 
 What is extracted: card cost/type/rarity/target/keywords/vars/upgrades, relic and potion rarity and pools, power type, monster HP and moves with intent damage (both the normal and the ascension value), encounter buckets and monsters, act encounter pools and events, characters' starting state, pool membership, orbs/enchantments/afflictions/modifiers, and rule constants from the map generator, reward odds, merchant prices, ascension helper and rest site. Description templates are rendered to plain text (`rendered`, and for cards `renderedUpgraded` after one upgrade) by substituting the extracted var values into the game's SmartFormat placeholders and stripping bbcode; placeholders only the running game can fill (calculated damage, power stacks) stay in braces and are listed in `unrendered`. Empty vanilla curse and status descriptions become their keyword names. Monsters carry `ai`: the move-selection state machine from `GenerateMoveStateMachine` as states (move, random with weights/repeat rules/cooldowns, conditional with predicates), follow-up edges, spawn-time initial-state choices and hook overrides such as `SetMoveImmediate`, plus a one-line `summary`. The glossary holds keywords, concepts (the game's hover tips: Block, Channel, Stun, room types...), intents and ascension levels. Anything else algorithmic (how the map walks, event branches) is cited by type for `ref_get_type`; the compendium never paraphrases code. Every record carries `sourceType` and `sourceFile`. Extraction failures are per record and listed by `compendium_refresh`.
 

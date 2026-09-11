@@ -6,13 +6,21 @@ using Sts2DevMcp.Services;
 
 namespace Sts2DevMcp.Tools;
 
-public sealed record PathsResult(GamePathInfo Paths, ReleaseInfo? ReleaseInfo, ReferenceStatus ReferenceStatus, string WorkspaceRoot);
+public sealed record PathsResult(GamePathInfo Paths, ReleaseInfo? ReleaseInfo, ReferenceStatus ReferenceStatus, BranchInstall[] BranchInstalls, string WorkspaceRoot);
 
 public sealed record PrerequisiteItem(string Item, bool Ok, bool Required, string Detail);
 
 public sealed record PrerequisitesResult(bool AllRequiredOk, PrerequisiteItem[] Items, ReferenceStatus ReferenceStatus, string ScriptOutput);
 
-public sealed record GameVersionResult(bool GameFound, string Sts2Path, ReleaseInfo? ReleaseInfo, ReferenceStatus ReferenceStatus);
+/// <summary>One branch the machine knows about, installed or only decompiled, with the reference freshness for it.</summary>
+public sealed record BranchStatus(string Branch, bool Installed, string? Sts2Path, string? Source, string? InstalledVersion, string? InstalledCommit, string? InstalledDate, string? DecompiledVersion, string? Tag, string Status, string Detail);
+
+/// <summary>
+/// The Steam install as before (<c>GameFound</c>, <c>Sts2Path</c>, <c>ReleaseInfo</c>, <c>ReferenceStatus</c> for the
+/// default branch) plus every branch: installed ones from Steam, <c>STS2_BRANCH_PATHS</c> and <c>game-branches/</c>,
+/// and decompiled-only ones. <c>DefaultBranch</c> is what tools use when no branch is passed.
+/// </summary>
+public sealed record GameVersionResult(bool GameFound, string Sts2Path, ReleaseInfo? ReleaseInfo, ReferenceStatus ReferenceStatus, string DefaultBranch, BranchStatus[] Branches);
 
 public sealed record BaseLibResult(BaseLibInfo BaseLib, string? RequiredMinVersion, bool? SatisfiesRequirement, ReferenceStatus ReferenceStatus);
 
@@ -30,7 +38,8 @@ public static class EnvTools
     {
         var paths = GamePaths.Detect(sts2PathOverride);
         var info = paths.GameFound ? GamePaths.ReadReleaseInfo(paths.Sts2Path) : null;
-        return new PathsResult(paths, info, ReferenceStatusProvider.Compute(ws, paths), ws.Root);
+        var installs = GamePaths.DetectBranches(ws, paths);
+        return new PathsResult(paths, info, ReferenceStatusProvider.Compute(ws, installs), installs.ToArray(), ws.Root);
     }
 
     [McpServerTool(Name = "env_check_prerequisites"), Description(
@@ -56,12 +65,27 @@ public static class EnvTools
     }
 
     [McpServerTool(Name = "env_game_version"), Description(
-        "Read the installed game's release_info.json (version, commit, date, branch) and compare it to the decompiled reference.")]
+        "Read the installed game's release_info.json (version, commit, date, branch) and compare it to the decompiled reference, " +
+        "for every branch this machine knows: the Steam install, extra installs from STS2_BRANCH_PATHS or <root>/game-branches/ " +
+        "(scripts/fetch-branch.ps1), and branches that are only decompiled. Each entry says whether its reference is current, " +
+        "stale, missing, or unverifiable (game-not-found). 'main' is the live branch and the default for every other tool.")]
     public static GameVersionResult GameVersion(Workspace ws)
     {
         var paths = GamePaths.Detect();
         var info = paths.GameFound ? GamePaths.ReadReleaseInfo(paths.Sts2Path) : null;
-        return new GameVersionResult(paths.GameFound, paths.Sts2Path, info, ReferenceStatusProvider.Compute(ws, paths));
+        var installs = GamePaths.DetectBranches(ws, paths);
+        var names = installs.Select(i => i.Branch).Concat(ReferenceStatusProvider.DecompiledBranches(ws))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(b => b == ReferenceStatusProvider.MainBranch ? 0 : 1).ThenBy(b => b, StringComparer.OrdinalIgnoreCase);
+        var branches = names.Select(b =>
+        {
+            var status = ReferenceStatusProvider.Compute(ws, installs, b);
+            var install = installs.FirstOrDefault(i => i.Branch.Equals(b, StringComparison.OrdinalIgnoreCase));
+            return new BranchStatus(b, install is not null, install?.Sts2Path, install?.Source, install?.ReleaseInfo.Version, install?.ReleaseInfo.Commit,
+                install?.ReleaseInfo.Date, status.DecompiledVersion, status.Tag, status.Status, status.Detail);
+        }).ToArray();
+        return new GameVersionResult(paths.GameFound, paths.Sts2Path, info, ReferenceStatusProvider.Compute(ws, installs),
+            ReferenceStatusProvider.DefaultBranch(ws, installs), branches);
     }
 
     [McpServerTool(Name = "env_baselib_version"), Description(

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -11,10 +12,12 @@ namespace Sts2DevMcp.Compendium;
 public sealed record CompendiumHandle(CompendiumData Data, ReferenceStatus Status, string CachePath, bool Rebuilt);
 
 /// <summary>
-/// Owns the per-version compendium cache: <c>decompiled/&lt;branch&gt;/&lt;version&gt;.compendium.json</c>, built lazily the
-/// first time a tool needs it and rebuilt when the extractor version changes or a caller forces it. Localization text
-/// comes from the game's pck via the same extraction path <c>ref_search_localization</c> uses, so the compendium never
-/// touches the game folder except to read the pck.
+/// Owns the per-branch, per-version compendium cache: <c>decompiled/&lt;branch&gt;/&lt;version&gt;.compendium.json</c>, built
+/// lazily the first time a tool needs it and rebuilt when the extractor version changes or a caller forces it. One
+/// loaded compendium is kept in memory per cache file, so a session can ask about the live and a beta branch in turn
+/// without rebuilding either. Localization text comes from the pck of that branch's install via the same extraction
+/// path <c>ref_search_localization</c> uses (one extraction folder per branch, see <see cref="Workspace.PckCacheDir"/>),
+/// so the compendium never touches a game folder except to read the pck.
 /// </summary>
 public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logger)
 {
@@ -26,24 +29,24 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private CompendiumHandle? _current;
-    private List<(ContentRecord Record, string Haystack)>? _index;
+    private readonly Dictionary<string, CompendiumHandle> _loaded = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConditionalWeakTable<CompendiumData, List<(ContentRecord Record, string Haystack)>> _indexes = new();
 
-    /// <summary>Loads or builds the compendium for the installed game's branch (or an explicit one).</summary>
+    /// <summary>Loads or builds the compendium for the default branch (or an explicit one).</summary>
     public async Task<CompendiumHandle> GetAsync(bool force = false, string? branch = null, CancellationToken ct = default)
     {
         ws.AssertDecompiledHasNoRemote();
-        var paths = GamePaths.Detect();
-        var status = ReferenceStatusProvider.Compute(ws, paths, branch);
+        var installs = GamePaths.DetectBranches(ws);
+        var status = ReferenceStatusProvider.Compute(ws, installs, branch);
         if (status.Status == "missing")
-            throw new McpException($"No decompiled reference for branch '{status.Branch}'. Run ref_refresh_decompiled first. {status.Detail}");
+            throw new McpException($"No decompiled reference for branch '{status.Branch}'. Run ref_refresh_decompiled branch='{status.Branch}' first. {status.Detail}");
 
         var cachePath = Path.Combine(ws.DecompiledDir, status.Branch, $"{status.DecompiledVersion}.compendium.json");
         await _gate.WaitAsync(ct);
         try
         {
-            if (!force && _current is not null && _current.CachePath == cachePath)
-                return _current with { Status = status, Rebuilt = false };
+            if (!force && _loaded.TryGetValue(cachePath, out var current))
+                return current with { Status = status, Rebuilt = false };
 
             if (!force && File.Exists(cachePath))
             {
@@ -51,10 +54,7 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
                 {
                     var loaded = JsonSerializer.Deserialize<CompendiumData>(await File.ReadAllTextAsync(cachePath, ct), Json);
                     if (loaded is not null && loaded.ExtractorVersion == CompendiumExtractor.Version)
-                    {
-                        _index = null;
-                        return _current = new CompendiumHandle(loaded, status, cachePath, false);
-                    }
+                        return _loaded[cachePath] = new CompendiumHandle(loaded, status, cachePath, false);
                     logger.LogInformation("compendium cache at {Path} is from extractor {Version}; rebuilding", cachePath, loaded?.ExtractorVersion);
                 }
                 catch (JsonException ex)
@@ -63,11 +63,11 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
                 }
             }
 
-            var data = await BuildAsync(status, ct);
+            var install = installs.FirstOrDefault(i => i.Branch.Equals(status.Branch, StringComparison.OrdinalIgnoreCase));
+            var data = await BuildAsync(status, install, ct);
             Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
             await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(data, Json), ct);
-            _index = null;
-            return _current = new CompendiumHandle(data, status, cachePath, true);
+            return _loaded[cachePath] = new CompendiumHandle(data, status, cachePath, true);
         }
         finally
         {
@@ -75,12 +75,12 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
         }
     }
 
-    private async Task<CompendiumData> BuildAsync(ReferenceStatus status, CancellationToken ct)
+    private async Task<CompendiumData> BuildAsync(ReferenceStatus status, BranchInstall? install, CancellationToken ct)
     {
         var sts2Root = Path.Combine(ws.DecompiledDir, status.Branch, "sts2");
         if (!Directory.Exists(sts2Root)) throw new McpException($"{sts2Root} does not exist; the reference for branch '{status.Branch}' is incomplete.");
 
-        var loc = await LoadLocalizationAsync(ct);
+        var loc = await LoadLocalizationAsync(status.Branch, install, ct);
         var started = DateTimeOffset.UtcNow;
         var data = new CompendiumExtractor(sts2Root, ws.DecompiledDir).Extract(loc);
         data.Branch = status.Branch;
@@ -89,21 +89,26 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
         data.GameCommit = status.DecompiledCommit;
         data.BuiltAt = started.ToString("yyyy-MM-ddTHH:mm:ssZ");
         data.SourceRoot = Path.GetRelativePath(ws.DecompiledDir, sts2Root).Replace('\\', '/');
-        logger.LogInformation("compendium built in {Ms} ms: {Counts}", (DateTimeOffset.UtcNow - started).TotalMilliseconds, string.Join(", ", data.Counts.Select(kv => $"{kv.Key}={kv.Value}")));
+        logger.LogInformation("compendium for {Branch} built in {Ms} ms: {Counts}", status.Branch, (DateTimeOffset.UtcNow - started).TotalMilliseconds, string.Join(", ", data.Counts.Select(kv => $"{kv.Key}={kv.Value}")));
         return data;
     }
 
-    /// <summary>Extracts the English tables from the game's pck into the server cache when they are not there yet.</summary>
-    private async Task<LocalizationTables> LoadLocalizationAsync(CancellationToken ct)
+    /// <summary>
+    /// Extracts the English tables from the branch install's pck into that branch's cache folder when they are not
+    /// there yet or the pck is newer. A branch with no install on this machine reads whatever its cache folder holds;
+    /// when that is empty too, the live branch's tables are used with a warning, so text may lag the beta.
+    /// </summary>
+    private async Task<LocalizationTables> LoadLocalizationAsync(string branch, BranchInstall? install, CancellationToken ct)
     {
-        var outDir = Path.Combine(ws.CacheDir, "pck", "SlayTheSpire2");
+        var pck = install is null ? null : Path.Combine(install.Sts2Path, "SlayTheSpire2.pck");
+        var outDir = ws.PckCacheDir("SlayTheSpire2.pck", branch);
         var engDir = Path.Combine(outDir, "localization", "eng");
-        var paths = GamePaths.Detect();
-        var pck = Path.Combine(paths.Sts2Path, "SlayTheSpire2.pck");
-        if (!File.Exists(pck))
+        if (pck is null || !File.Exists(pck))
         {
-            logger.LogWarning("game pck not found at {Pck}; compendium text will be missing unless a previous extraction exists", pck);
-            return LocalizationTables.Load(engDir);
+            if (Directory.Exists(engDir)) return LocalizationTables.Load(engDir);
+            var mainEng = Path.Combine(ws.PckCacheDir("SlayTheSpire2.pck", ReferenceStatusProvider.MainBranch), "localization", "eng");
+            logger.LogWarning("no pck for branch {Branch} (install: {Pck}); using the main branch's extracted tables from {Dir} if present", branch, pck ?? "none", mainEng);
+            return LocalizationTables.Load(mainEng);
         }
         // re-extract when the pck is newer than what we have, so a game update refreshes the text
         // ref_search_localization extracts single tables into the same folder, so presence of one file is not enough
@@ -119,10 +124,10 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
         return LocalizationTables.Load(engDir);
     }
 
-    /// <summary>Lower-cased searchable text per record, built once per loaded compendium.</summary>
+    /// <summary>Lower-cased searchable text per record, built once per loaded compendium and dropped with it.</summary>
     public List<(ContentRecord Record, string Haystack)> Index(CompendiumData data)
     {
-        if (_index is not null) return _index;
+        if (_indexes.TryGetValue(data, out var existing)) return existing;
         var list = new List<(ContentRecord, string)>();
         foreach (var r in data.All)
         {
@@ -142,6 +147,7 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
             }
             list.Add((r, sb.ToString().ToLowerInvariant()));
         }
-        return _index = list;
+        _indexes.AddOrUpdate(data, list);
+        return list;
     }
 }
