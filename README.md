@@ -14,10 +14,14 @@ Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md`: environment, 
 ## Install
 
 ```
-pwsh scripts/install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1
 ```
 
-Publishes to `dist/` and registers the server with Claude Code at user scope, pinning the workspace root through `STS2MODS_ROOT`. Re-run after pulling changes. `claude mcp list` should then show `sts2-dev-mcp`.
+Runs once per machine. It registers `scripts/launch.cmd` with Claude Code at user scope, pinning the workspace root through `STS2MODS_ROOT`, and fetches the newest build. `claude mcp list` should then show `sts2-dev-mcp`.
+
+Every push to `main` is built by the release workflow into a GitHub release tagged `build-<sha>`. At each session start the launcher asks GitHub for the newest tag, downloads it into `dist/<tag>/` when it is not there yet, and starts that copy. Each build has its own folder, so sessions that are already running never lock the file a new session needs, and a merge reaches the next session without re-running anything. Offline, the newest build on disk runs.
+
+Working on the server itself: `scripts/install.ps1 -Build` publishes the checkout to `dist/local`, and `STS2_DEV_MCP_LOCAL=1` in the environment makes the launcher prefer it over releases. `STS2_DEV_MCP_REPO` points the launcher at a fork.
 
 ## Tools
 

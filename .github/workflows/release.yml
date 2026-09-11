@@ -1,0 +1,54 @@
+# builds the server on every push to main and publishes it as a github release so scripts/launch.cmd can fetch
+# the newest build when a claude code session starts. one release per commit, tagged build-<short sha>, and
+# only the five newest are kept so the release list never grows.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# releases must land in commit order; a second push waits instead of racing
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      # framework-dependent, no runtime identifier: the same dll runs on any machine with the .net 9 runtime
+      - name: publish
+        run: dotnet publish Sts2DevMcp.csproj -c Release -o dist --nologo
+
+      - name: stamp
+        run: |
+          short=${GITHUB_SHA::7}
+          echo "TAG=build-$short" >> "$GITHUB_ENV"
+          printf '{"tag":"build-%s","sha":"%s","builtAt":"%s"}\n' "$short" "$GITHUB_SHA" "$(date -u +%FT%TZ)" > dist/build.json
+
+      - name: zip
+        run: cd dist && zip -qr ../Sts2DevMcp.zip .
+
+      # a manual re-run of the same commit replaces its release instead of failing on the existing tag
+      - name: release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --cleanup-tag --yes; fi
+          gh release create "$TAG" Sts2DevMcp.zip --title "$TAG" --notes "$(git log -1 --pretty=%s)" --latest
+
+      - name: prune
+        run: |
+          gh release list --limit 100 --json tagName -q '.[].tagName' | tail -n +6 | while read -r tag; do
+            gh release delete "$tag" --cleanup-tag --yes
+          done

@@ -1,54 +1,81 @@
 <#
 .SYNOPSIS
-  Builds the sts2-dev-mcp server and registers it with Claude Code at user scope.
+  Registers the sts2-dev-mcp launcher with Claude Code at user scope and fetches the newest build.
 
 .DESCRIPTION
-  Publishes the server into dist/ and runs `claude mcp add` so every Claude Code session on this machine can call
-  the env_*, ref_* and knowledge_* tools. Idempotent: an existing registration is replaced. The workspace root
-  (the folder holding sts2-mod-boilerplate and decompiled) is pinned through the STS2MODS_ROOT environment
-  variable so the server never guesses.
+  Runs once per machine. Claude Code is pointed at scripts/launch.cmd, which fetches the newest GitHub release
+  of the server into dist/<tag>/ every time a session starts, so a merge to main reaches the next session with
+  no further install. The workspace root (the folder holding sts2-mod-boilerplate and decompiled) is pinned
+  through the STS2MODS_ROOT environment variable so the server never guesses.
+
+  The releases are built by .github/workflows/release.yml. Fetching them needs the gh cli signed in to an
+  account that can read this repository; without that, or before the first release exists, the launcher runs
+  the local publish in dist/local instead, which this script produces when nothing else is available or when
+  -Build is given.
 
 .PARAMETER Scope
   Claude Code MCP scope: user (default), project or local.
 
-.PARAMETER SkipBuild
-  Register the existing dist/ build without publishing again.
+.PARAMETER Build
+  Also publish this checkout into dist/local. Set STS2_DEV_MCP_LOCAL=1 in the environment to make the
+  launcher prefer it over releases while working on the server.
 
 .EXAMPLE
-  pwsh scripts/install.ps1
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('user', 'project', 'local')] [string]$Scope = 'user',
-    [switch]$SkipBuild
+    [switch]$Build
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $repo
 $dist = Join-Path $repo 'dist'
-$dll = Join-Path $dist 'Sts2DevMcp.dll'
+$launcher = Join-Path $PSScriptRoot 'launch.cmd'
+$update = Join-Path $PSScriptRoot 'launch-update.ps1'
+$current = Join-Path $dist 'current.txt'
 
 foreach ($required in @('sts2-mod-boilerplate', 'decompiled')) {
     if (-not (Test-Path (Join-Path $root $required))) { throw "Expected $required next to this repo at $root; the server needs both." }
 }
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { throw 'claude CLI not found on PATH.' }
 
-if (-not $SkipBuild) {
-    Write-Host "Publishing server to $dist"
-    dotnet publish (Join-Path $repo 'Sts2DevMcp.csproj') -c Release -o $dist --nologo -v q
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
-}
-if (-not (Test-Path $dll)) { throw "Build output missing: $dll" }
-
-# replace any previous registration so the path and env stay current. windows powershell 5.1 turns a native
-# command's stderr into a terminating error under Stop, and `remove` complains when nothing is registered yet
-$previous = $ErrorActionPreference
+# windows powershell 5.1 turns a native command's stderr into a terminating error under Stop
 $ErrorActionPreference = 'Continue'
+$ghReady = $false
+if (Get-Command gh -ErrorAction SilentlyContinue) {
+    & gh auth status 2>&1 | Out-Null
+    $ghReady = ($LASTEXITCODE -eq 0)
+}
+if (-not $ghReady) { Write-Warning 'gh cli missing or not signed in: the launcher cannot fetch releases and will use dist/local only.' }
+
+# let the launcher's own update step try first, so the install ends in the same state a session start would
+Remove-Item $current -ErrorAction SilentlyContinue
+& powershell -NoProfile -ExecutionPolicy Bypass -File $update
+$fetched = Test-Path $current
+
+if ($Build -or -not $fetched) {
+    $local = Join-Path $dist 'local'
+    Write-Host "Publishing this checkout to $local"
+    dotnet publish (Join-Path $repo 'Sts2DevMcp.csproj') -c Release -o $local --nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
+    if (-not $fetched) { & powershell -NoProfile -ExecutionPolicy Bypass -File $update }
+}
+if (-not (Test-Path $current)) { throw 'No build available after fetch and publish; see the messages above.' }
+
+# replace any previous registration so the command and env stay current. `remove` complains when nothing is
+# registered yet, which is fine
 & claude mcp remove sts2-dev-mcp --scope $Scope 2>&1 | Out-Null
-$ErrorActionPreference = $previous
-& claude mcp add sts2-dev-mcp --scope $Scope --env "STS2MODS_ROOT=$root" -- dotnet $dll
+& claude mcp add sts2-dev-mcp --scope $Scope --env "STS2MODS_ROOT=$root" -- cmd /c $launcher
 if ($LASTEXITCODE -ne 0) { throw "claude mcp add failed (exit $LASTEXITCODE)" }
 
-Write-Host "Registered sts2-dev-mcp ($Scope scope) -> dotnet $dll" -ForegroundColor Green
+# the shared dll from the previous install layout is no longer read; drop it when nothing has it open
+foreach ($stale in (Get-ChildItem $dist -File -ErrorAction SilentlyContinue | Where-Object Name -ne 'current.txt')) {
+    Remove-Item $stale.FullName -ErrorAction SilentlyContinue
+}
+
+Write-Host "Registered sts2-dev-mcp ($Scope scope) -> cmd /c $launcher" -ForegroundColor Green
+Write-Host "Current build: $(Get-Content $current)"
 Write-Host 'Verify with: claude mcp list   (then call env_detect_paths from any session)'

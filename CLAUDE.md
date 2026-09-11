@@ -20,5 +20,6 @@ C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2
 
 - build: `dotnet build -c Release`
 - test: `python scripts/smoke-test.py` (all tools, real stdio) or `python scripts/call-tool.py <tool> '<json>'`
-- install for Claude Code: `pwsh scripts/install.ps1`
+- install for Claude Code: `powershell -File scripts/install.ps1` once; sessions then fetch the newest `build-*` release through `scripts/launch.cmd`. while changing the server, `install.ps1 -Build` plus `STS2_DEV_MCP_LOCAL=1` runs `dist/local` instead
+- never write to stdout from the launcher scripts; it is the protocol stream
 - xml doc comments on every public type and tool; inline comments lowercase and brief
