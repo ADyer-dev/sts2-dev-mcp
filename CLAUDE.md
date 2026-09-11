@@ -12,6 +12,7 @@ C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2
 - throw `McpException` for user-facing errors so the message reaches the client; other exceptions are hidden by the SDK
 - tool names are flat and prefixed by group: `env_`, `ref_`, `compendium_`, `scaffold_`, `build_`, `run_`, `knowledge_`
 - the compendium returns facts (numbers, names, membership) and source-type citations, never prose summaries of algorithms; when an extractor cannot reduce a value it keeps the raw expression and adds a warning rather than dropping the record
+- rendered text (`TextRenderer`) substitutes only values the extractor proved; an unknown placeholder stays in braces and is listed in `unrendered`, never guessed. monster `ai` is the literal state graph read from `GenerateMoveStateMachine`; conditions and weights that are code stay as compacted source text
 - bump `CompendiumExtractor.Version` whenever the schema or extraction rules change so cached `*.compendium.json` files rebuild
 - tool results that carry a `ContentRecord` must declare the field as `object`, or System.Text.Json drops every kind-specific property
 
