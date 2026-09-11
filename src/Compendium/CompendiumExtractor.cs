@@ -14,7 +14,7 @@ namespace Sts2DevMcp.Compendium;
 public sealed partial class CompendiumExtractor
 {
     /// <summary>Bump when the output shape or extraction rules change so stale caches are rebuilt.</summary>
-    public const string Version = "3";
+    public const string Version = "4";
 
     private static readonly string[] ModelNamespacePrefixes = ["MegaCrit.Sts2.Core.Models"];
     private static readonly string[] ExtraNamespaces =
@@ -64,6 +64,8 @@ public sealed partial class CompendiumExtractor
         LinkActs();
         LinkSharedLists();
         JoinLocalization(loc);
+        RenderTexts(loc);
+        foreach (var m in _data.Monsters.Where(m => m.Ai is not null)) m.Ai!.Summary = AiSummary(m);
         ExtractRules(loc);
         BuildGlossary(loc);
 
@@ -362,6 +364,7 @@ public sealed partial class CompendiumExtractor
         if (machine is null) r.Warn("no GenerateMoveStateMachine");
         else
         {
+            r.Ai = Ai(cls, machine, r);
             foreach (var oc in machine.DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Where(o => o.Type is IdentifierNameSyntax { Identifier.Text: "MoveState" }))
             {
                 var args = oc.ArgumentList?.Arguments.Select(a => a.Expression).ToList() ?? [];
@@ -777,6 +780,10 @@ public sealed partial class CompendiumExtractor
     private void BuildGlossary(LocalizationTables loc)
     {
         _data.Glossary["keywords"] = Glossary(loc, "card_keywords");
+        // hover tips define the concepts the keyword table does not: block, channeling, stun, cook, room types; ui entries are dropped
+        _data.Glossary["concepts"] = Glossary(loc, "static_hover_tips")
+            .Where(e => !(e.Id.StartsWith("NETWORK_PROBLEM", StringComparison.Ordinal) || e.Id.StartsWith("REPLAY", StringComparison.Ordinal) || e.Id is "SETTINGS" or "COMPENDIUM"))
+            .ToList();
         _data.Glossary["intents"] = Glossary(loc, "intents");
         var ascension = Glossary(loc, "ascension");
         var levels = _data.Rules.FirstOrDefault(t => t.Topic == "ascension")?.Members.Where(m => m.Type == "AscensionLevel").ToList() ?? [];

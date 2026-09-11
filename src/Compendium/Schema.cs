@@ -65,6 +65,17 @@ public abstract class ContentRecord
     public string? BaseClass { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
+    /// <summary>
+    /// <see cref="Description"/> with every placeholder the extractor could resolve substituted from <see cref="Vars"/> and
+    /// bbcode stripped, e.g. "Deal 6 damage." Placeholders left in braces need runtime state (calculated vars, stack
+    /// amounts) and are listed in <see cref="Unrendered"/>. Empty vanilla descriptions (curses, statuses) become their
+    /// keyword names.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Rendered { get; set; }
+    /// <summary>Placeholder names that could not be substituted in <see cref="Rendered"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Unrendered { get; set; }
     /// <summary>Every other flat localization field for this id, e.g. <c>flavor</c>, <c>smartDescription</c>, <c>loss</c>.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? Text { get; set; }
@@ -91,6 +102,12 @@ public sealed class CardRecord : ContentRecord
     public List<string> Keywords { get; set; } = [];
     public List<string> Tags { get; set; } = [];
     public List<UpgradeRecord> Upgrades { get; set; } = [];
+    /// <summary>Description rendered after applying <see cref="Upgrades"/> once (the "+" card); null when the card cannot upgrade.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RenderedUpgraded { get; set; }
+    /// <summary>Energy cost of the upgraded card when an upgrade changes it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CostUpgraded { get; set; }
     public int? MaxUpgradeLevel { get; set; }
     public int? StarCost { get; set; }
     public bool GainsBlock { get; set; }
@@ -151,11 +168,82 @@ public sealed class IntentRecord
     public string Raw { get; set; } = "";
 }
 
+/// <summary>One state of a monster's move state machine as built in <c>GenerateMoveStateMachine</c>.</summary>
+public sealed class MonsterAiState
+{
+    public string Id { get; set; } = "";
+    /// <summary><c>move</c> performs intents, <c>random</c> picks a weighted branch, <c>conditional</c> takes the first branch whose condition holds.</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>State entered after this one (<c>FollowUpState</c>); null when the state has no fixed successor.</summary>
+    public string? FollowUp { get; set; }
+    /// <summary>The move must be performed once before an override can transition away from it.</summary>
+    public bool MustPerformOnce { get; set; }
+    /// <summary>Branches of random and conditional states in declaration order.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<MonsterAiBranch>? Branches { get; set; }
+}
+
+/// <summary>A branch of a random or conditional state.</summary>
+public sealed class MonsterAiBranch
+{
+    /// <summary>Target state id.</summary>
+    public string State { get; set; } = "";
+    /// <summary>Relative weight of a random branch when it is a literal; default 1.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? Weight { get; set; }
+    /// <summary>Weight expression when it is computed at runtime (a lambda), compacted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WeightRaw { get; set; }
+    /// <summary>MoveRepeatType: CanRepeatForever (default), CannotRepeat, UseOnlyOnce, CanRepeatXTimes.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Repeat { get; set; }
+    /// <summary>Consecutive picks allowed for CanRepeatXTimes.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxTimes { get; set; }
+    /// <summary>Branch is skipped while its state is among the last N moves.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Cooldown { get; set; }
+    /// <summary>Predicate of a conditional branch, compacted source; null for the unconditional fallback.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Condition { get; set; }
+}
+
+/// <summary>A place outside the state machine where the monster forces a state, e.g. on a hook when hp drops.</summary>
+public sealed class MonsterAiOverride
+{
+    /// <summary>Method containing the call, e.g. <c>AfterDamageReceived</c>.</summary>
+    public string Method { get; set; } = "";
+    /// <summary>Forced state id, when it resolved.</summary>
+    public string? State { get; set; }
+    /// <summary>Nearest enclosing <c>if</c> condition, compacted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Condition { get; set; }
+    public string Raw { get; set; } = "";
+}
+
+/// <summary>Move selection of a monster: the state graph plus a one-line reading of it.</summary>
+public sealed class MonsterAi
+{
+    /// <summary>Starting state id; "A | B" when the game picks between states at spawn (see <see cref="InitialStateRaw"/>).</summary>
+    public string? InitialState { get; set; }
+    /// <summary>The selecting expression when the initial state is not a single fixed state.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InitialStateRaw { get; set; }
+    public List<MonsterAiState> States { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<MonsterAiOverride>? Overrides { get; set; }
+    /// <summary>Human-readable graph: "start RAND; RAND -> Tackle [TACKLE] (w=1, cannot repeat) | ...; TACKLE -> RAND".</summary>
+    public string? Summary { get; set; }
+}
+
 public sealed class MonsterRecord : ContentRecord
 {
     public NumberValue? MinHp { get; set; }
     public NumberValue? MaxHp { get; set; }
     public List<MonsterMoveRecord> Moves { get; set; } = [];
+    /// <summary>Move-selection state machine; null when the monster has no <c>GenerateMoveStateMachine</c> of its own.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MonsterAi? Ai { get; set; }
     /// <summary>Encounter classes that can spawn this monster.</summary>
     public List<string> Encounters { get; set; } = [];
     public List<string> Acts { get; set; } = [];
@@ -319,7 +407,7 @@ public sealed class CompendiumData
     public List<MiscRecord> Afflictions { get; set; } = [];
     public List<MiscRecord> Modifiers { get; set; } = [];
     public List<RuleTopic> Rules { get; set; } = [];
-    /// <summary>keywords, intents and ascension levels with their in-game text.</summary>
+    /// <summary>keywords, concepts (hover tips such as Block, Channel, Stun), intents and ascension levels with their in-game text.</summary>
     public Dictionary<string, List<GlossaryEntry>> Glossary { get; set; } = new();
     public List<string> Warnings { get; set; } = [];
 

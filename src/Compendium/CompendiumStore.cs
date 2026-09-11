@@ -129,11 +129,15 @@ public sealed class CompendiumStore(Workspace ws, ILogger<CompendiumStore> logge
             var sb = new StringBuilder();
             sb.Append(r.Id).Append(' ').Append(r.ClassName).Append(' ').Append(r.Title).Append(' ').Append(r.Description).Append(' ');
             if (r.Text is not null) foreach (var v in r.Text.Values) sb.Append(v).Append(' ');
+            if (r.Rendered is not null) sb.Append(r.Rendered).Append(' ');
             if (r.Vars is not null) foreach (var v in r.Vars) sb.Append(v.Name).Append(' ');
             switch (r)
             {
                 case CardRecord c: sb.Append(string.Join(' ', c.Keywords)).Append(' ').Append(string.Join(' ', c.Tags)).Append(' ').Append(string.Join(' ', c.Characters)); break;
-                case MonsterRecord m: foreach (var mv in m.Moves) sb.Append(mv.StateId).Append(' ').Append(mv.Title).Append(' '); break;
+                case MonsterRecord m:
+                    foreach (var mv in m.Moves) sb.Append(mv.StateId).Append(' ').Append(mv.Title).Append(' ');
+                    if (m.Ai?.Summary is not null) sb.Append(m.Ai.Summary).Append(' ');
+                    break;
                 case EventRecord e: foreach (var o in e.Options) sb.Append(o.Title).Append(' ').Append(o.Description).Append(' '); break;
             }
             list.Add((r, sb.ToString().ToLowerInvariant()));
