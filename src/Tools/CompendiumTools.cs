@@ -65,6 +65,7 @@ public static class CompendiumTools
 
     [McpServerTool(Name = "compendium_get"), Description(
         "Return one vanilla record with every extracted fact: stats, vars, upgrades, keywords, pools, characters, localized text, " +
+        "rendered text (template vars substituted, for cards also after one upgrade), for monsters the move-selection state machine (ai), " +
         "and the source type to read with ref_get_type. kind is card, relic, potion, power, monster, encounter, event, ancient, " +
         "character, act, pool, orb, enchantment, affliction or modifier. name is the class name (Backflip), the model id " +
         "(BACKFLIP) or the localized title (case-insensitive).")]
@@ -316,22 +317,22 @@ public static class CompendiumTools
             CardRecord c => $"{(c.CostIsX ? "X" : c.Cost?.ToString() ?? "?")} cost {c.Rarity} {c.Type}, target {c.Target}" +
                             (c.Keywords.Count > 0 ? $", {string.Join("/", c.Keywords)}" : "") +
                             (c.Characters.Count > 0 ? $", {string.Join("/", c.Characters)}" : c.Pools.Count > 0 ? $", {string.Join("/", c.Pools)}" : "") +
-                            (c.Vars is { Count: > 0 } ? $"; {string.Join(", ", c.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?")))}" : "") +
-                            (c.Upgrades.Count > 0 ? $"; upgrade: {string.Join(", ", c.Upgrades.Select(u => u.Target is null ? u.Raw : $"{u.Target} {(u.By >= 0 ? "+" : "")}{u.By}"))}" : ""),
+                            (c.Rendered is not null ? $"; {c.Rendered}" : (c.Vars is { Count: > 0 } ? $"; {string.Join(", ", c.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?")))}" : "")) +
+                            (c.RenderedUpgraded is not null ? $" | upgraded{(c.CostUpgraded is { } cu ? $" ({cu} cost)" : "")}: {c.RenderedUpgraded}" : c.Upgrades.Count > 0 ? $"; upgrade: {string.Join(", ", c.Upgrades.Select(u => u.Target is null ? u.Raw : $"{u.Target} {(u.By >= 0 ? "+" : "")}{u.By}"))}" : ""),
             RelicRecord c => $"{c.Rarity}" + (c.Characters.Count > 0 ? $", {string.Join("/", c.Characters)}" : c.Pools.Count > 0 ? $", {string.Join("/", c.Pools)}" : "") +
                              (c.MerchantCost?.Value is { } mc && mc < 999999 ? $", shop {mc}" : "") +
-                             (c.Vars is { Count: > 0 } ? $"; {string.Join(", ", c.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?")))}" : ""),
+                             (c.Rendered is not null ? $"; {c.Rendered}" : (c.Vars is { Count: > 0 } ? $"; {string.Join(", ", c.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?")))}" : "")),
             PotionRecord c => $"{c.Rarity}, {c.Usage}, target {c.Target}" + (c.Characters.Count > 0 ? $", {string.Join("/", c.Characters)}" : "") +
-                              (c.Vars is { Count: > 0 } ? $"; {string.Join(", ", c.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?")))}" : ""),
-            PowerRecord c => $"{c.Type}, {c.StackType}" + (c.AllowNegative ? ", allows negative" : ""),
+                              (c.Rendered is not null ? $"; {c.Rendered}" : (c.Vars is { Count: > 0 } ? $"; {string.Join(", ", c.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?")))}" : "")),
+            PowerRecord c => $"{c.Type}, {c.StackType}" + (c.AllowNegative ? ", allows negative" : "") + (c.Rendered is not null ? $"; {c.Rendered}" : ""),
             MonsterRecord c => $"HP {c.MinHp}-{c.MaxHp}; moves: {string.Join(", ", c.Moves.Select(m => (m.Title ?? m.StateId) + "(" + string.Join("+", m.Intents.Select(i => i.Kind + (i.Amount is { } a ? " " + a : "") + (i.Repeat is { } rp ? "x" + rp : ""))) + ")"))}" +
-                               (c.Acts.Count > 0 ? $"; {string.Join("/", c.Acts)}" : ""),
+                               (c.Acts.Count > 0 ? $"; {string.Join("/", c.Acts)}" : "") + (c.Ai?.Summary is { } ai ? $"; ai: {ai}" : ""),
             EncounterRecord c => $"{c.Bucket} ({c.RoomType}), monsters: {string.Join(", ", c.Monsters)}" + (c.Acts.Count > 0 ? $"; {string.Join("/", c.Acts)}" : "") + (c.Tags.Count > 0 ? $"; tags {string.Join("/", c.Tags)}" : ""),
             EventRecord c => (c.IsAncient ? "ancient" : c.IsShared ? "shared event" : "event") + (c.Acts.Count > 0 ? $" in {string.Join("/", c.Acts)}" : "") + $", {c.Options.Count} options" + (c.Encounter is not null ? $", fight {c.Encounter}" : ""),
             CharacterRecord c => $"HP {c.StartingHp}, gold {c.StartingGold}, energy {c.MaxEnergy}, deck {c.StartingDeck.Values.Sum()} cards, relics {string.Join("/", c.StartingRelics)}",
             ActRecord c => $"index {c.Index}, {c.BaseNumberOfRooms} rooms, first {c.NumberOfWeakEncounters} fights weak; {c.WeakEncounters.Count} weak / {c.NormalEncounters.Count} normal / {c.EliteEncounters.Count} elite / {c.BossEncounters.Count} boss",
             PoolRecord c => $"{c.PoolKind} pool, {c.Members.Count} members" + (c.Character is not null ? $", {c.Character}" : ""),
-            _ => r.Vars is { Count: > 0 } ? string.Join(", ", r.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?"))) : "",
+            _ => r.Rendered ?? (r.Vars is { Count: > 0 } ? string.Join(", ", r.Vars.Select(v => v.Name + "=" + (v.Base?.ToString() ?? "?"))) : ""),
         };
         if (r.IsDeprecated) stats = "DEPRECATED; " + stats;
         return new RecordSummary(r.Kind, r.Id, r.ClassName, r.Title, stats, r.SourceType);
@@ -404,6 +405,7 @@ public static class CompendiumTools
         sb.AppendLine();
 
         sb.AppendLine("## Glossary");
+        sb.AppendLine("Records carry `rendered` text (templates with vars substituted, bbcode stripped; unresolved placeholders stay in braces and are listed in `unrendered`). Cards also carry `renderedUpgraded`. Monsters carry `ai` (move state machine) with a one-line `summary`.");
         foreach (var (name, entries) in d.Glossary)
             sb.AppendLine($"- {name}: {string.Join(", ", entries.Select(e => e.Title ?? e.Id))}");
         sb.AppendLine();

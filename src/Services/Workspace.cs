@@ -7,7 +7,7 @@ namespace Sts2DevMcp.Services;
 public sealed class Workspace
 {
     /// <summary>Server version reported in the MCP handshake.</summary>
-    public const string ServerVersion = "0.2.0";
+    public const string ServerVersion = "0.3.0";
 
     /// <summary>Environment variable that pins the workspace root; set by scripts/install.ps1.</summary>
     public const string RootEnvVar = "STS2MODS_ROOT";

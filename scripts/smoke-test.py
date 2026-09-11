@@ -49,9 +49,13 @@ tools = send('tools/list')['result']['tools']
 print('tools:', ', '.join(sorted(t['name'] for t in tools)))
 
 failed = 0
-def check(name, args=None):
+def check(name, args=None, expect=None):
+    # expect: a substring the result text must contain, so shape regressions fail the run, not just errors
     global failed
-    if call(name, args) is None: failed += 1
+    text = call(name, args)
+    if text is None: failed += 1
+    elif expect is not None and expect not in text:
+        print(f'FAIL {name}: expected {expect!r} in result'); failed += 1
 
 check('env_detect_paths')
 check('env_game_version')
@@ -70,7 +74,8 @@ check('knowledge_record_friction', {'title': 'smoke test entry', 'category': 'ot
 check('knowledge_list_friction', {'limit': 2})
 check('compendium_overview')
 check('compendium_get', {'kind': 'card', 'name': 'Backflip'})
-check('compendium_get', {'kind': 'monster', 'name': 'LeafSlimeS'})
+check('compendium_get', {'kind': 'monster', 'name': 'LeafSlimeS'}, expect='"ai":{')
+check('compendium_get', {'kind': 'card', 'name': 'Wound'}, expect='"rendered":"Unplayable."')
 check('compendium_search', {'query': 'vulnerable', 'kind': 'card', 'character': 'Ironclad', 'limit': 3})
 check('compendium_list', {'kind': 'encounter', 'bucket': 'weak', 'act': 'Overgrowth'})
 check('compendium_act', {'act': 'Overgrowth'})
