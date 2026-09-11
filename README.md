@@ -2,7 +2,7 @@
 
 An MCP server for building Slay the Spire 2 mods with an agent. It makes the things a modder otherwise re-derives every session one tool call away: where the game is, whether the toolchain is complete, the decompiled source of any game or BaseLib type, the vanilla localization tables inside the game's pck, what changed between two game versions, and a shared friction log.
 
-Phase 1 of the plan in `../planning/sts2-dev-mcp-plan.md`. Every tool wraps a script or a file that already exists in [sts2-mod-boilerplate](../sts2-mod-boilerplate); the server adds no new build or scaffolding logic.
+Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md`: environment, reference, knowledge, and the vanilla compendium. Every tool wraps a script or a file that already exists in [sts2-mod-boilerplate](../sts2-mod-boilerplate); the server adds no new build or scaffolding logic.
 
 ## Requirements
 
@@ -36,8 +36,25 @@ Publishes to `dist/` and registers the server with Claude Code at user scope, pi
 | `knowledge_list_friction` | lists entries, filterable |
 | `knowledge_get_guide_section` | one section of a guide chapter |
 | `knowledge_search_guides` | search across the guide |
+| `compendium_overview` | one-call primer: characters, acts with encounter buckets, placement rules, pools, glossary |
+| `compendium_get` | one vanilla record (card, relic, potion, power, monster, encounter, event, ancient, character, act, pool, orb, enchantment, affliction, modifier) with stats, vars, upgrades, text and its source type |
+| `compendium_search` | full-text search with facet filters (rarity, type, cost, character, pool, act, keyword, tag, bucket...) |
+| `compendium_list` | paged ids and one-line summaries of one kind, same filters |
+| `compendium_act` | an act's weak / normal / elite / boss encounter pools with monsters, events, ancients, boss order, first-run order |
+| `compendium_character` | HP, gold, energy, starting deck and relics as records, pools, card pool by rarity |
+| `compendium_rules` | constants and switch tables per topic (map, acts, rewards, merchant, ascension, restsite, characters, cards, potions), cited to source types |
+| `compendium_stats` | counts of one kind grouped by a facet |
+| `compendium_refresh` | rebuild the compendium cache and re-extract localization |
 
 Every env and ref result carries `referenceStatus` (`current`, `stale`, `missing`, `game-not-found`) so an agent knows when a signature may have changed since the last decompile.
+
+## Compendium
+
+`compendium_*` tools answer "what is in the game" without opening decompiled files: every model under `MegaCrit.Sts2.Core.Models.*` is read once with Roslyn (syntax only) and joined to the English localization tables from the pck. The result is cached at `decompiled/<branch>/<version>.compendium.json` and rebuilt when the extractor version changes, when `compendium_refresh` is called, or after `ref_refresh_decompiled` produces a new version. The build takes about two seconds.
+
+What is extracted: card cost/type/rarity/target/keywords/vars/upgrades, relic and potion rarity and pools, power type, monster HP and moves with intent damage (both the normal and the ascension value), encounter buckets and monsters, act encounter pools and events, characters' starting state, pool membership, orbs/enchantments/afflictions/modifiers, and rule constants from the map generator, reward odds, merchant prices, ascension helper and rest site. Anything algorithmic (how the map walks, how intents are chosen, event branches) is cited by type for `ref_get_type`; the compendium never summarises code. Every record carries `sourceType` and `sourceFile`. Extraction failures are per record and listed by `compendium_refresh`.
+
+The same primer is exposed as the MCP resource `compendium://overview` for clients that can pin resources.
 
 ## Safety rules
 
@@ -53,4 +70,4 @@ python scripts/smoke-test.py                # every tool once, over real stdio
 python scripts/call-tool.py ref_get_type '{"fullTypeName":"NMapDrawings"}'
 ```
 
-Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery, reference status and process running; `src/Tools` holds one static class per tool group.
+Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery, reference status and process running; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and cache store.
