@@ -45,7 +45,7 @@ public sealed partial class CompendiumExtractor
                 else keywords.Remove(change[1..]);
             }
             else if (up.Target is { } target && up.By is { } by && Lookup(card, null, target) is decimal current)
-                overrides[target] = overrides.GetValueOrDefault(target, current) + by - (overrides.ContainsKey(target) ? current : 0);
+                overrides[target] = overrides.GetValueOrDefault(target, current) + by; // accumulates when one stat upgrades twice
         }
         var upResult = TextRenderer.Render(template, name => Lookup(card, overrides, name), upgraded: true);
         card.RenderedUpgraded = WithKeywords(upResult.Text, keywords, loc);
