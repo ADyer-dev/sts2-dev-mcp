@@ -3,7 +3,7 @@
 
 usage: python scripts/smoke-test.py [path/to/Sts2DevMcp.dll]
 Prints one line per call with the size of the result and a short excerpt; exits 1 if any call errors.
-Skips ref_refresh_decompiled (minutes long) unless --refresh is passed.
+Skips ref_refresh_decompiled (minutes long) unless --refresh is passed; compendium_refresh is skipped too, the other compendium calls build the cache on first use.
 """
 import json, os, subprocess, sys, time
 
@@ -68,6 +68,15 @@ check('knowledge_get_guide_section', {'docFile': '03'})
 check('knowledge_get_guide_section', {'docFile': '03', 'heading': 'id rule'})
 check('knowledge_record_friction', {'title': 'smoke test entry', 'category': 'other', 'description': 'written by scripts/smoke-test.py; safe to ignore', 'repo': 'sts2-dev-mcp'})
 check('knowledge_list_friction', {'limit': 2})
+check('compendium_overview')
+check('compendium_get', {'kind': 'card', 'name': 'Backflip'})
+check('compendium_get', {'kind': 'monster', 'name': 'LeafSlimeS'})
+check('compendium_search', {'query': 'vulnerable', 'kind': 'card', 'character': 'Ironclad', 'limit': 3})
+check('compendium_list', {'kind': 'encounter', 'bucket': 'weak', 'act': 'Overgrowth'})
+check('compendium_act', {'act': 'Overgrowth'})
+check('compendium_character', {'name': 'Ironclad'})
+check('compendium_rules', {'topic': 'map'})
+check('compendium_stats', {'kind': 'card', 'groupBy': 'rarity', 'character': 'Silent'})
 if refresh: check('ref_refresh_decompiled')
 
 proc.stdin.close(); proc.wait(timeout=10)
