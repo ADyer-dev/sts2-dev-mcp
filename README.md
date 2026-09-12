@@ -1,8 +1,8 @@
 # sts2-dev-mcp
 
-An MCP server for building Slay the Spire 2 mods with an agent. It makes the things a modder otherwise re-derives every session one tool call away: where the game is, whether the toolchain is complete, the decompiled source of any game or BaseLib type, the vanilla localization tables inside the game's pck, what changed between two game versions, and a shared friction log.
+An MCP server for building Slay the Spire 2 mods with an agent. It makes the things a modder otherwise re-derives every session one tool call away: where the game is, whether the toolchain is complete, the decompiled source of any game or BaseLib type, the vanilla localization tables inside the game's pck, what changed between two game versions, a shared friction log, and, for a finished mod, packaging and publishing to the Steam Workshop.
 
-Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md`: environment, reference, knowledge, and the vanilla compendium. Every tool wraps a script or a file that already exists in [sts2-mod-boilerplate](../sts2-mod-boilerplate); the server adds no new build or scaffolding logic.
+Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md` (environment, reference, knowledge, the vanilla compendium) plus the `workshop_*` group. Every tool wraps a script or a file that already exists in [sts2-mod-boilerplate](../sts2-mod-boilerplate) or a tool Mega Crit ships; the server adds no new build or scaffolding logic.
 
 ## Requirements
 
@@ -10,6 +10,7 @@ Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md`: environment, 
 - The workspace layout this repo was designed for: `sts2-mod-boilerplate/`, `decompiled/` and this repo as siblings under one root
 - `python` on PATH for the pck tools (the boilerplate's `pck-extract.py`)
 - `git` and `ilspycmd` for `ref_refresh_decompiled` and `ref_diff_versions`
+- For `workshop_deploy` only: Mega Crit's [ModUploader](https://github.com/megacrit/sts2-mod-uploader/releases) unzipped to `%LOCALAPPDATA%\Programs\ModUploader` (or pointed at by `STS2_MOD_UPLOADER`) and a running, logged-in Steam client
 
 ## Install
 
@@ -49,6 +50,9 @@ Working on the server itself: `scripts/install.ps1 -Build` publishes the checkou
 | `compendium_rules` | constants and switch tables per topic (map, acts, rewards, merchant, ascension, restsite, characters, cards, potions), cited to source types |
 | `compendium_stats` | counts of one kind grouped by a facet |
 | `compendium_refresh` | rebuild the compendium cache and re-extract localization |
+| `workshop_check_prerequisites` | pass/fail table for a Workshop upload of one mod repo: committed listing, preview image, item id, ModUploader, Steam login, .NET SDK; writes the stamp the deploy hook reads |
+| `workshop_package` | `dist/<Id>-<version>.zip` and the ModUploader workspace `dist/workshop/<Id>/` built from the committed `workshop/` listing; nothing uploaded |
+| `workshop_deploy` | re-checks, packages, runs `ModUploader upload`; creates or updates the item and records a new id in `workshop/mod_id.txt`. Needs `confirmUpload: true`; `dryRun: true` rehearses |
 
 Every env and ref result carries `referenceStatus` (`current`, `stale`, `missing`, `game-not-found`) so an agent knows when a signature may have changed since the last decompile.
 
@@ -60,9 +64,24 @@ What is extracted: card cost/type/rarity/target/keywords/vars/upgrades, relic an
 
 The same primer is exposed as the MCP resource `compendium://overview` for clients that can pin resources.
 
+## Steam Workshop
+
+`workshop_*` publishes a mod with Mega Crit's ModUploader without leaving the agent session. The mod repo owns its listing in a committed `workshop/` folder: `workshop/workshop.json` (title, BBCode description, visibility, tags, `dependencies` as numeric Workshop item ids, `contentDescriptors`; template in `sts2-mod-boilerplate/workshop/`) and `workshop/mod_id.txt` (the published item id; absent until the first upload, written by `workshop_deploy` afterwards). The boilerplate's `package-release.ps1 -RepoRoot <repo>` copies both into the uploader workspace, so nothing under `dist/` needs to be kept.
+
+The flow is three calls. `workshop_check_prerequisites` validates the listing against what the uploader accepts, checks the preview image size, finds ModUploader, and reads the Steam client's login state from the registry; it writes `dist/workshop-prerequisites.json`. `workshop_package` stages the zip and workspace and returns the exact listing that would be sent. `workshop_deploy` runs the check again, packages, and uploads; it refuses without `confirmUpload: true`, classifies uploader failures (Steam not logged in, stale item id, timeout on a Steam Guard prompt), and returns the item URL and the persona the upload was made as. `dryRun: true` does everything but the upload.
+
+The upload is the only tool whose effect leaves the machine, so the server ships a client-side gate as well: `hooks/workshop-guard.js` is a Claude Code `PreToolUse` hook that blocks `workshop_deploy` unless `confirmUpload` is true, the change note is non-empty, and the repo's prerequisites stamp passed within the last 30 minutes, and then returns an `ask` decision so the owner sees exactly which item is about to be updated and approves it in the permission prompt. Register it in the project or user `settings.json` (the `|| exit 2` keeps it fail-closed when node or the file is missing):
+
+```json
+"hooks": { "PreToolUse": [ { "matcher": "mcp__sts2-dev-mcp__workshop_deploy",
+  "hooks": [ { "type": "command", "command": "node \"<path to sts2-dev-mcp>/hooks/workshop-guard.js\" || exit 2", "timeout": 10 } ] } ] }
+```
+
+Adding `mcp__sts2-dev-mcp__workshop_deploy` to `permissions.ask` as well keeps the prompt even where the hook is not registered. What the uploader can and cannot do (no headless Steam login, the legal agreement, visibility) is documented in the boilerplate's chapter 11.
+
 ## Safety rules
 
-- Nothing writes under the game folder, Steam, or the Workshop content folder. Phase 1 has no deploy tool at all.
+- Nothing writes under the game folder, Steam, or the Workshop content folder. `workshop_deploy` is the only tool whose effect leaves the machine; it needs `confirmUpload: true` per call, re-runs the prerequisites itself, and is gated client-side by `hooks/workshop-guard.js`.
 - Reference tools refuse to run if the decompiled repo ever gains a git remote; that repo is local-only by design.
 - Every reference result carries a reminder that the decompiled code is Mega Crit's and is not to be copied into a mod.
 
@@ -74,4 +93,4 @@ python scripts/smoke-test.py                # every tool once, over real stdio
 python scripts/call-tool.py ref_get_type '{"fullTypeName":"NMapDrawings"}'
 ```
 
-Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery, reference status and process running; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and cache store.
+Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery, reference status, process running, the Steam client probe and the ModUploader wrapper; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and cache store; `hooks/` holds the client-side deploy gate. Rehearse the upload path with `python scripts/call-tool.py workshop_deploy '{"repoPath":"...","changeNote":"...","dryRun":true}'`; no test ever performs a real upload.

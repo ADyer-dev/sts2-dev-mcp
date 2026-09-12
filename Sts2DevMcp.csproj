@@ -10,6 +10,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- git worktrees checked out under worktrees/ must not be globbed into this build -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);worktrees/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
