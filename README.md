@@ -2,7 +2,7 @@
 
 An MCP server for building Slay the Spire 2 mods with an agent. It makes the things a modder otherwise re-derives every session one tool call away: where the game is, whether the toolchain is complete, the decompiled source of any game or BaseLib type, the vanilla localization tables inside the game's pck, what changed between two game versions, a shared friction log, and, for a finished mod, packaging and publishing to the Steam Workshop.
 
-Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md` (environment, reference, knowledge, the vanilla compendium) plus the `workshop_*` group. Every tool wraps a script or a file that already exists in [sts2-mod-boilerplate](../sts2-mod-boilerplate) or a tool Mega Crit ships; the server adds no new build or scaffolding logic.
+Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md` (environment, reference, knowledge, the vanilla compendium) plus the `workshop_*` group and side-by-side references for the game's live and beta branches. Every tool wraps a script or a file that already exists in [sts2-mod-boilerplate](../sts2-mod-boilerplate) or a tool Mega Crit ships; the server adds no new build or scaffolding logic.
 
 ## Requirements
 
@@ -10,6 +10,7 @@ Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md` (environment, 
 - The workspace layout this repo was designed for: `sts2-mod-boilerplate/`, `decompiled/` and this repo as siblings under one root
 - `python` on PATH for the pck tools (the boilerplate's `pck-extract.py`)
 - `git` and `ilspycmd` for `ref_refresh_decompiled` and `ref_diff_versions`
+- For `scripts/fetch-branch.ps1` only: SteamCMD (on PATH, at `C:\steamcmd\steamcmd.exe`, or passed as `-SteamCmd`) and a Steam account that owns the game
 - For `workshop_deploy` only: Mega Crit's [ModUploader](https://github.com/megacrit/sts2-mod-uploader/releases) unzipped to `%LOCALAPPDATA%\Programs\ModUploader` (or pointed at by `STS2_MOD_UPLOADER`) and a running, logged-in Steam client
 
 ## Install
@@ -107,4 +108,4 @@ python scripts/smoke-test.py                # every tool once, over real stdio
 python scripts/call-tool.py ref_get_type '{"fullTypeName":"NMapDrawings"}'
 ```
 
-Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery, reference status, process running, the Steam client probe and the ModUploader wrapper; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and cache store; `hooks/` holds the client-side deploy gate. Rehearse the upload path with `python scripts/call-tool.py workshop_deploy '{"repoPath":"...","changeNote":"...","dryRun":true}'`; no test ever performs a real upload.
+Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery (including branch folders), reference status, process running, the Steam client probe and the ModUploader wrapper; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and the per-branch cache store; `hooks/` holds the client-side deploy gate; `scripts/` holds the installer, the self-updating launcher, the branch fetch and refresh scripts, and the two test drivers. Rehearse the upload path with `python scripts/call-tool.py workshop_deploy '{"repoPath":"...","changeNote":"...","dryRun":true}'`; no test ever performs a real upload.
