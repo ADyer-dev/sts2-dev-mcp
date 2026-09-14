@@ -40,7 +40,11 @@ $current = Join-Path $dist 'current.txt'
 foreach ($required in @('sts2-mod-boilerplate', 'decompiled')) {
     if (-not (Test-Path (Join-Path $root $required))) { throw "Expected $required next to this repo at $root; the server needs both." }
 }
-if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { throw 'claude CLI not found on PATH.' }
+# resolve claude to its .cmd/.exe entry point, never the npm claude.ps1 shim: invoking a .ps1 lets the
+# powershell parameter binder swallow the bare `--` token, so `cmd /c launcher` is consumed by the variadic
+# --env option and `claude mcp add` fails with "missing required argument 'commandOrUrl'"
+$claude = (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $claude) { throw 'claude CLI (.cmd or .exe) not found on PATH.' }
 
 # windows powershell 5.1 turns a native command's stderr into a terminating error under Stop
 $ErrorActionPreference = 'Continue'
@@ -67,8 +71,8 @@ if (-not (Test-Path $current)) { throw 'No build available after fetch and publi
 
 # replace any previous registration so the command and env stay current. `remove` complains when nothing is
 # registered yet, which is fine
-& claude mcp remove sts2-dev-mcp --scope $Scope 2>&1 | Out-Null
-& claude mcp add sts2-dev-mcp --scope $Scope --env "STS2MODS_ROOT=$root" -- cmd /c $launcher
+& $claude mcp remove sts2-dev-mcp --scope $Scope 2>&1 | Out-Null
+& $claude mcp add sts2-dev-mcp --scope $Scope --env "STS2MODS_ROOT=$root" -- cmd /c $launcher
 if ($LASTEXITCODE -ne 0) { throw "claude mcp add failed (exit $LASTEXITCODE)" }
 
 # the shared dll from the previous install layout is no longer read; drop it when nothing has it open
