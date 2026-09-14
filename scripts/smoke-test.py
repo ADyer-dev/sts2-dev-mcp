@@ -72,6 +72,8 @@ check('knowledge_get_guide_section', {'docFile': '03'})
 check('knowledge_get_guide_section', {'docFile': '03', 'heading': 'id rule'})
 check('knowledge_record_friction', {'title': 'smoke test entry', 'category': 'other', 'description': 'written by scripts/smoke-test.py; safe to ignore', 'repo': 'sts2-dev-mcp'})
 check('knowledge_list_friction', {'limit': 2})
+# the boilerplate's placeholder listing must never pass; ready:false proves the validation ran without uploading anything
+check('workshop_check_prerequisites', {'repoPath': os.path.join(os.path.dirname(root), 'sts2-mod-boilerplate')}, expect='"ready":false')
 check('compendium_overview')
 check('compendium_get', {'kind': 'card', 'name': 'Backflip'})
 check('compendium_get', {'kind': 'monster', 'name': 'LeafSlimeS'}, expect='"ai":{')
