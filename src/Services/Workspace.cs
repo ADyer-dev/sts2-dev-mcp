@@ -24,6 +24,26 @@ public sealed class Workspace
     public string FrictionLogPath => Path.Combine(Root, ".claude", "friction-log.jsonl");
     public string CacheDir => Path.Combine(Root, "sts2-dev-mcp", ".cache");
 
+    /// <summary>
+    /// Folder the pck extraction tools unpack <paramref name="pckPath"/> into. Keyed by branch so the live and a beta
+    /// install, whose packs share the file name SlayTheSpire2.pck, never overwrite each other's tables:
+    /// <c>.cache/pck/SlayTheSpire2</c> for main (the layout older caches already have), <c>SlayTheSpire2-&lt;branch&gt;</c>
+    /// for other branches, and <c>&lt;name&gt;-&lt;path hash&gt;</c> for a pck that is not a branch install (a mod's pack).
+    /// </summary>
+    public string PckCacheDir(string pckPath, string? branch)
+    {
+        var name = Path.GetFileNameWithoutExtension(pckPath);
+        string key;
+        if (branch is null)
+        {
+            var full = Path.GetFullPath(pckPath).ToLowerInvariant();
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(full)))[..8].ToLowerInvariant();
+            key = $"{name}-{hash}";
+        }
+        else key = branch == "main" ? name : $"{name}-{branch}";
+        return Path.Combine(CacheDir, "pck", key);
+    }
+
     private Workspace(string root) => Root = root;
 
     /// <summary>

@@ -53,13 +53,17 @@ public static class CompendiumTools
 
     private static readonly string[] Facets = ["rarity", "type", "cost", "character", "pool", "act", "keyword", "tag", "bucket", "target", "usage", "deprecated"];
 
+    private const string BranchDesc = "Decompiled branch to answer from: 'main' (the live Steam branch, default) or a beta branch name as listed by env_game_version";
+
     [McpServerTool(Name = "compendium_overview"), Description(
         "Prime a session with the vanilla game: characters, acts with their bosses and encounter buckets, record counts per kind, " +
         "and the headline placement rules (weak-pool fights, rooms per act, elite cap, card rarity odds, shop prices). Call this " +
-        "once before discussing mod design. Builds the compendium cache on first use (about ten seconds).")]
-    public static async Task<OverviewResult> Overview(CompendiumStore store, CancellationToken ct = default)
+        "once before discussing mod design. Builds the compendium cache on first use (about ten seconds). The primer names the " +
+        "branch and version it describes; pass branch to prime from a beta instead of the live game.")]
+    public static async Task<OverviewResult> Overview(CompendiumStore store, [Description(BranchDesc)] string? branch = null,
+        CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         return new OverviewResult(BuildOverview(h.Data), h.Data.Counts, h.Data.Warnings.Count, Source(h));
     }
 
@@ -73,9 +77,10 @@ public static class CompendiumTools
         CompendiumStore store,
         [Description("Record kind")] string kind,
         [Description("Class name, model id, or title")] string name,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var k = Kind(kind);
         var rec = Find(h.Data, k, name) ?? throw new McpException($"No {k} named '{name}'. Try compendium_search.");
         return new GetResult(rec, Source(h));
@@ -95,9 +100,10 @@ public static class CompendiumTools
         string? act = null, string? keyword = null, string? tag = null, string? bucket = null, string? target = null,
         string? usage = null, string? deprecated = null,
         [Description("Maximum results")] int limit = 25,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var filters = Filters(rarity, type, cost, character, pool, act, keyword, tag, bucket, target, usage, deprecated);
         var k = kind is null ? null : Kind(kind);
         var terms = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -121,9 +127,10 @@ public static class CompendiumTools
         string? act = null, string? keyword = null, string? tag = null, string? bucket = null, string? target = null,
         string? usage = null, string? deprecated = null,
         int page = 1, int pageSize = 100,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var k = Kind(kind);
         var filters = Filters(rarity, type, cost, character, pool, act, keyword, tag, bucket, target, usage, deprecated);
         var all = h.Data.All.Where(r => r.Kind == k && Matches(r, filters)).OrderBy(r => r.Id, StringComparer.Ordinal).ToList();
@@ -138,9 +145,10 @@ public static class CompendiumTools
     public static async Task<ActResult> Act(
         CompendiumStore store,
         [Description("Act class name, id, title, or zero-based index")] string act,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var rec = (int.TryParse(act, out var idx) ? h.Data.Acts.FirstOrDefault(a => a.Index == idx) : null)
                   ?? Find(h.Data, "act", act) as ActRecord
                   ?? throw new McpException($"No act '{act}'. Acts: {string.Join(", ", h.Data.Acts.Select(a => $"{a.ClassName} (index {a.Index})"))}");
@@ -163,9 +171,10 @@ public static class CompendiumTools
     public static async Task<CharacterResult> Character(
         CompendiumStore store,
         [Description("Character class name, id or title, e.g. Ironclad")] string name,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var rec = Find(h.Data, "character", name) as CharacterRecord
                   ?? throw new McpException($"No character '{name}'. Characters: {string.Join(", ", h.Data.Characters.Select(c => c.ClassName))}");
         var deck = rec.StartingDeck.Keys.Select(n => h.Data.Cards.FirstOrDefault(c => c.ClassName == n)).OfType<CardRecord>().ToArray();
@@ -181,9 +190,10 @@ public static class CompendiumTools
     public static async Task<RulesResult> Rules(
         CompendiumStore store,
         [Description("Topic name")] string topic,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var topics = h.Data.Rules.Select(t => t.Topic).ToArray();
         var t = h.Data.Rules.FirstOrDefault(t => t.Topic.Equals(topic.Trim(), StringComparison.OrdinalIgnoreCase))
                 ?? throw new McpException($"Unknown topic '{topic}'. Topics: {string.Join(", ", topics)}");
@@ -200,9 +210,10 @@ public static class CompendiumTools
         string? rarity = null, string? type = null, string? cost = null, string? character = null, string? pool = null,
         string? act = null, string? keyword = null, string? tag = null, string? bucket = null, string? target = null,
         string? usage = null, string? deprecated = null,
+        [Description(BranchDesc)] string? branch = null,
         CancellationToken ct = default)
     {
-        var h = await store.GetAsync(ct: ct);
+        var h = await store.GetAsync(branch: branch, ct: ct);
         var k = Kind(kind);
         var facet = groupBy.Trim().ToLowerInvariant();
         if (!Facets.Contains(facet)) throw new McpException($"groupBy must be one of {string.Join(", ", Facets)}");
@@ -219,11 +230,12 @@ public static class CompendiumTools
     }
 
     [McpServerTool(Name = "compendium_refresh"), Description(
-        "Rebuild the compendium cache from the current decompiled reference and re-extract localization from the pck. Use after " +
-        "ref_refresh_decompiled or when a record looks wrong. Returns counts and every extraction warning.")]
-    public static async Task<RefreshResultC> Refresh(CompendiumStore store, CancellationToken ct = default)
+        "Rebuild the compendium cache for one branch from its decompiled reference and re-extract localization from that branch's " +
+        "pck. Use after ref_refresh_decompiled or when a record looks wrong. Returns counts and every extraction warning.")]
+    public static async Task<RefreshResultC> Refresh(CompendiumStore store, [Description(BranchDesc)] string? branch = null,
+        CancellationToken ct = default)
     {
-        var h = await store.GetAsync(force: true, ct: ct);
+        var h = await store.GetAsync(force: true, branch: branch, ct: ct);
         return new RefreshResultC(h.Data.Counts, h.Data.Warnings.ToArray(), Source(h));
     }
 
