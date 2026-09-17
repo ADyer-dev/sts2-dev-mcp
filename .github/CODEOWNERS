@@ -1,0 +1,2 @@
+# every path needs the repo owner as reviewer. paired with the owner-approval ruleset so a collaborator approval alone cannot merge.
+* @ADyer-dev
