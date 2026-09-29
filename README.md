@@ -23,6 +23,8 @@ Runs once per machine. It registers `scripts/launch.cmd` with Claude Code at use
 
 Every push to `main` is built by the release workflow into a GitHub release tagged `build-<sha>`. At each session start the launcher asks GitHub for the newest tag, downloads it into `dist/<tag>/` when it is not there yet, and starts that copy. Each build has its own folder, so sessions that are already running never lock the file a new session needs, and a merge reaches the next session without re-running anything. Offline, the newest build on disk runs.
 
+The build is chosen once, when the session starts, and a running stdio server cannot be swapped by the client. A merge to `main` therefore reaches the next session, not the current one: **restart Claude Code after every merge** to get newly added tools. `env_check_prerequisites` reports this in `ServerBuild` (running build, newest release, `Stale`); run it at session start or after a merge to see whether a restart is due.
+
 Working on the server itself: `scripts/install.ps1 -Build` publishes the checkout to `dist/local`, and `STS2_DEV_MCP_LOCAL=1` in the environment makes the launcher prefer it over releases. `STS2_DEV_MCP_REPO` points the launcher at a fork.
 
 ### Startup

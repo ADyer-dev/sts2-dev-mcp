@@ -10,7 +10,7 @@ public sealed record PathsResult(GamePathInfo Paths, ReleaseInfo? ReleaseInfo, R
 
 public sealed record PrerequisiteItem(string Item, bool Ok, bool Required, string Detail);
 
-public sealed record PrerequisitesResult(bool AllRequiredOk, PrerequisiteItem[] Items, ReferenceStatus ReferenceStatus, string ScriptOutput);
+public sealed record PrerequisitesResult(bool AllRequiredOk, PrerequisiteItem[] Items, ReferenceStatus ReferenceStatus, string ScriptOutput, ServerBuildInfo ServerBuild);
 
 /// <summary>One branch the machine knows about, installed or only decompiled, with the reference freshness for it.</summary>
 public sealed record BranchStatus(string Branch, bool Installed, string? Sts2Path, string? Source, string? InstalledVersion, string? InstalledCommit, string? InstalledDate, string? DecompiledVersion, string? Tag, string Status, string Detail);
@@ -44,7 +44,8 @@ public static class EnvTools
 
     [McpServerTool(Name = "env_check_prerequisites"), Description(
         "Run the boilerplate's check-env script and return a pass/fail table: .NET SDK 9, the game and its version, " +
-        "the mods folder, BaseLib, MegaDot. Also checks ilspycmd and git, which the reference tools need.")]
+        "the mods folder, BaseLib, MegaDot. Also checks ilspycmd and git, which the reference tools need, and reports whether " +
+        "this server's build is older than the newest release (ServerBuild.Stale: restart Claude Code to load newly merged tools).")]
     public static async Task<PrerequisitesResult> CheckPrerequisites(Workspace ws, CancellationToken ct)
     {
         var script = Path.Combine(ws.ScriptsDir, "check-env.ps1");
@@ -59,9 +60,11 @@ public static class EnvTools
         var git = await ProcessRunner.RunAsync("git", ["--version"], null, 30, ct);
         items.Add(new PrerequisiteItem("git", git.Succeeded, false, git.Succeeded ? git.StdOut.Trim() : "install git (needed by ref_refresh_decompiled and ref_diff_versions)"));
 
+        // a stale build never fails the prerequisites; it is advice, surfaced in ServerBuild
+        var build = await ServerBuild.CheckAsync(ct);
         var paths = GamePaths.Detect();
         var allOk = items.Where(i => i.Required).All(i => i.Ok) && result.ExitCode == 0;
-        return new PrerequisitesResult(allOk, items.ToArray(), ReferenceStatusProvider.Compute(ws, paths), (result.StdOut + result.StdErr).Trim());
+        return new PrerequisitesResult(allOk, items.ToArray(), ReferenceStatusProvider.Compute(ws, paths), (result.StdOut + result.StdErr).Trim(), build);
     }
 
     [McpServerTool(Name = "env_game_version"), Description(
