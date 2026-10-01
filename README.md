@@ -33,6 +33,7 @@ Working on the server itself: `scripts/install.ps1 -Build` publishes the checkou
 | `env_check_prerequisites` | the check-env table plus ilspycmd and git |
 | `env_game_version` | release_info.json of every installed branch (Steam, `STS2_BRANCH_PATHS`, `game-branches/`) vs its decompiled reference, plus the default branch |
 | `env_baselib_version` | installed BaseLib version; optionally whether a manifest's min_version is satisfied |
+| `env_mp_test_plan` | read-only plan for a local co-op test with no second player: per-copy `--fastmp` launch arguments, mirror/log/save paths, the boilerplate `mp-test.ps1` command, whether a mirror copy is running, which copies still need the mod-warning acceptance. Starts nothing |
 | `ref_get_type` | decompiled C# of one type from the local reference repo |
 | `ref_inspect_pck` | file listing of the game's pck or a mod's pck |
 | `ref_search_localization` | matching localization tables in the pck, optionally extracted |
@@ -97,6 +98,7 @@ Adding `mcp__sts2-dev-mcp__workshop_deploy` to `permissions.ask` as well keeps t
 ## Safety rules
 
 - Nothing writes under the game folder, Steam, or the Workshop content folder. `workshop_deploy` is the only tool whose effect leaves the machine; it needs `confirmUpload: true` per call, re-runs the prerequisites itself, and is gated client-side by `hooks/workshop-guard.js`.
+- `env_mp_test_plan` only plans a local co-op test; the server never starts or ends a game process. The user runs the boilerplate's `scripts/mp-test.ps1`.
 - Reference tools refuse to run if the decompiled repo ever gains a git remote; that repo is local-only by design.
 - Every reference result carries a reminder that the decompiled code is Mega Crit's and is not to be copied into a mod.
 

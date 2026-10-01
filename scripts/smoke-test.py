@@ -63,6 +63,7 @@ if paths is None: failed += 1
 workspace_root = json.loads(paths)['workspaceRoot'] if paths else os.path.dirname(root)
 check('env_game_version', expect='"branches":[')
 check('env_baselib_version')
+check('env_mp_test_plan', {'clients': 2}, expect='"--fastmp"')
 check('env_check_prerequisites')
 check('ref_get_type', {'fullTypeName': 'MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapDrawings'})
 check('ref_get_type', {'fullTypeName': 'NMapDrawingInput'})
