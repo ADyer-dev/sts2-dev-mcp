@@ -33,7 +33,7 @@ Working on the server itself: `scripts/install.ps1 -Build` publishes the checkou
 | `env_check_prerequisites` | the check-env table plus ilspycmd and git |
 | `env_game_version` | release_info.json of every installed branch (Steam, `STS2_BRANCH_PATHS`, `game-branches/`) vs its decompiled reference, plus the default branch |
 | `env_baselib_version` | installed BaseLib version; optionally whether a manifest's min_version is satisfied |
-| `env_mp_test_plan` | read-only plan for a local co-op test with no second player: per-copy `--fastmp` launch arguments, mirror/log/save paths, the boilerplate `mp-test.ps1` command, whether a mirror copy is running, which copies still need the mod-warning acceptance. Starts nothing |
+| `env_mp_test_plan` | read-only plan for a local co-op test with no second player. Returns the boilerplate `mp-test.ps1` command (the only place launch arguments live), the mirror, log and save paths, whether a mirror copy is running or UDP 33771 is taken, and which copies still need the mod-warning acceptance. Starts nothing |
 | `ref_get_type` | decompiled C# of one type from the local reference repo |
 | `ref_inspect_pck` | file listing of the game's pck or a mod's pck |
 | `ref_search_localization` | matching localization tables in the pck, optionally extracted |
