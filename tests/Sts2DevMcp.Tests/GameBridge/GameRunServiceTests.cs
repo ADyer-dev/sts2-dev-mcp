@@ -208,4 +208,36 @@ public sealed class GameRunServiceTests : IAsyncDisposable
         Assert.Equal("bridge_invalid_state", GameActionErrors.InvalidState);
         Assert.Equal("bridge_command_failed", GameActionErrors.CommandFailed);
     }
+
+    [Fact]
+    public async Task Quit_returns_quitting_from_the_bridge()
+    {
+        StartBridge();
+        var res = await Service().RunAsync("host", "quit", null, null, 2000, CancellationToken.None);
+        Assert.Equal("quitting", res.Status);
+        Assert.Equal("quit", res.Action);
+    }
+
+    [Fact]
+    public async Task Quit_treats_a_connection_closed_without_an_answer_as_success()
+    {
+        StartStub("");
+        var res = await Service().RunAsync("host", "quit", null, null, 2000, CancellationToken.None);
+        Assert.Equal("quitting", res.Status);
+    }
+
+    [Fact]
+    public async Task Other_actions_still_fail_when_the_connection_closes()
+    {
+        StartStub("");
+        Assert.Equal(GameBridgeErrors.Busy, (await Fails("abandon_run")).Code);
+    }
+
+    [Theory]
+    [InlineData("IRONCLAD", null)]
+    [InlineData(null, "ABC")]
+    public async Task Quit_rejects_character_and_seed(string? character, string? seed)
+    {
+        Assert.Equal(GameBridgeErrors.InvalidArgument, (await Fails("quit", character: character, seed: seed)).Code);
+    }
 }

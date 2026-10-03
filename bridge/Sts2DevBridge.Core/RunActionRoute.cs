@@ -15,10 +15,13 @@ namespace Sts2DevBridge.Core;
 /// <param name="game">Game adapter, only touched on the main thread.</param>
 /// <param name="dispatcher">Marshals work to the main thread.</param>
 /// <param name="onError">Optional logger for unexpected game failures.</param>
+/// <param name="quitDelay">Pause between answering <c>quit</c> and asking the game to exit, so the reply is flushed first; default 250 ms.</param>
 public sealed class RunActionRoute(
-    ActionGateDecision gate, string instance, int pid, IRunControlGame game, IMainThreadDispatcher dispatcher, Action<Exception>? onError = null)
+    ActionGateDecision gate, string instance, int pid, IRunControlGame game, IMainThreadDispatcher dispatcher, Action<Exception>? onError = null, TimeSpan? quitDelay = null)
     : IBridgeActionRoute
 {
+    private readonly TimeSpan _quitDelay = quitDelay ?? TimeSpan.FromMilliseconds(250);
+
     /// <summary>Route path.</summary>
     public const string RoutePath = "/run";
 
@@ -52,6 +55,7 @@ public sealed class RunActionRoute(
         }
 
         if (result.Error is { } err) return BridgeErrors.Of(err.Status, err.Code, err.Message);
+        if (action!.Action == RunAction.Quit) _ = QuitAfterReplyAsync();
         var envelope = new JsonObject
         {
             ["protocol"] = BridgeProtocol.Version,
@@ -62,5 +66,22 @@ public sealed class RunActionRoute(
             ["detail"] = result.Outcome.Detail,
         };
         return new BridgeResponse(HttpStatusCode.OK, envelope.ToJsonString());
+    }
+
+    /// <summary>
+    /// Fire and forget: waits so the listener can flush the quitting reply, then asks the game to exit on the main
+    /// thread. Failures are logged, never thrown (the caller is already gone).
+    /// </summary>
+    private async Task QuitAfterReplyAsync()
+    {
+        try
+        {
+            await Task.Delay(_quitDelay);
+            await dispatcher.InvokeAsync(() => { game.Quit(); return 0; }, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+        }
     }
 }

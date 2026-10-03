@@ -11,6 +11,7 @@ public class RunActionRequestTests
     [InlineData("start_run", null, null, RunAction.StartRun)]
     [InlineData("start_run", "SILENT", "ABC123", RunAction.StartRun)]
     [InlineData("abandon_run", null, null, RunAction.AbandonRun)]
+    [InlineData("quit", null, null, RunAction.Quit)]
     public void TryCreate_accepts_valid_combinations(string action, string? character, string? seed, RunAction expected)
     {
         Assert.True(RunActionRequest.TryCreate(action, character, seed, out var req, out var err), err);
@@ -32,6 +33,8 @@ public class RunActionRequestTests
     [InlineData("ready", "IRONCLAD", null, "character")]
     [InlineData("ready", null, "ABC", "seed")]
     [InlineData("abandon_run", "IRONCLAD", null, "character")]
+    [InlineData("quit", "IRONCLAD", null, "character")]
+    [InlineData("quit", null, "ABC", "seed")]
     [InlineData("start_run", null, "", "seed")]
     [InlineData("start_run", null, "ABCDEFGHIJKLMNOPQRSTU", "seed")]
     [InlineData("start_run", null, "AB-12", "seed")]
@@ -88,6 +91,7 @@ public class RunActionRequestTests
     [InlineData(RunAction.Ready, "ready")]
     [InlineData(RunAction.StartRun, "start_run")]
     [InlineData(RunAction.AbandonRun, "abandon_run")]
+    [InlineData(RunAction.Quit, "quit")]
     public void Wire_names_are_snake_case(RunAction action, string wire)
     {
         Assert.Equal(wire, RunActionRequest.Wire(action));

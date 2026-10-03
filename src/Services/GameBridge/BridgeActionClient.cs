@@ -52,11 +52,11 @@ public sealed class BridgeActionClient(HttpClient http)
             if (ex.HttpRequestError == HttpRequestError.ConnectionError)
                 throw new GameBridgeException(GameBridgeErrors.Unavailable,
                     $"{where} did not accept a connection ({ex.HttpRequestError}); the game closed or the bridge failed to start. {BridgeInstanceLocator.InstallHint}");
-            throw new GameBridgeException(GameBridgeErrors.Busy, $"{where} accepted the connection but closed it without answering ({ex.HttpRequestError}); retry shortly");
+            throw new GameBridgeException(GameBridgeErrors.Busy, $"{where} accepted the connection but closed it without answering ({ex.HttpRequestError}); retry shortly") { ClosedAfterSend = true };
         }
         catch (IOException)
         {
-            throw new GameBridgeException(GameBridgeErrors.Unavailable, $"{where} dropped the connection mid-response; the game probably closed");
+            throw new GameBridgeException(GameBridgeErrors.Unavailable, $"{where} dropped the connection mid-response; the game probably closed") { ClosedAfterSend = true };
         }
     }
 

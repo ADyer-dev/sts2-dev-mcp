@@ -20,13 +20,13 @@ public static class GameRunTools
         "Control the run of one Slay the Spire 2 copy that has the Sts2DevBridge mod, for co-op verify tests. Actions: " +
         "select_character {character} (character select screen, any copy), ready (co-op client embarks), " +
         "start_run {character?, seed?} (host or solo embarks; in co-op every client must be ready first; the run begins when all are ready, " +
-        "then poll game_state until screen == map), abandon_run (host or solo, in a run; ends on the game over screen and disconnects clients). " +
+        "then poll game_state until screen == map), abandon_run (host or solo, in a run; ends on the game over screen and disconnects clients), quit (any screen; the game saves and exits, status quitting; relaunch to use that copy again). " +
         "Only works when the game runs from the mp-test mirror (%LOCALAPPDATA%\\sts2-mp-test\\game) with STS2_BRIDGE_ALLOW_ACTIONS=1. " +
         "Errors start with a stable code: bridge_actions_disabled (gate closed), bridge_invalid_state (wrong screen, role or lobby state; " +
         "message says what to do), bridge_command_failed (a game API threw), bridge_unavailable, bridge_ambiguous, bridge_timeout (may or may not have applied), " +
         "bridge_busy, bridge_unauthorized, bridge_invalid_response (also a bridge too old for game_run), invalid_argument.")]
     public static async Task<GameRunResult> GameRun(
-        [Description("select_character, ready, start_run or abandon_run")] string action,
+        [Description("select_character, ready, start_run, abandon_run or quit")] string action,
         [Description("Which copy: host, client1, client2, client3, solo, a game pid, or auto (only when exactly one copy runs)")] string instance,
         [Description("Character id such as IRONCLAD, SILENT, DEFECT, NECROBINDER, REGENT; required for select_character, optional for start_run")] string? character = null,
         [Description("Optional run seed for start_run, 1-20 letters or digits")] string? seed = null,

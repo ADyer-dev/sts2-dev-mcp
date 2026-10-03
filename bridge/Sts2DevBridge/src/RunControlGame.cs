@@ -2,6 +2,7 @@ using Godot;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
+using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Runs;
@@ -61,6 +62,11 @@ public sealed class RunControlGame : IRunControlGame
 
     /// <inheritdoc />
     public void Abandon() => RunManager.Instance.Abandon();
+
+    /// <inheritdoc />
+    /// <remarks>NGame.Quit is what the main menu quit button calls after its confirm popup: it saves window settings,
+    /// settings, prefs, progress and profile, then ends the main loop. Network connections drop with the process.</remarks>
+    public void Quit() => (NGame.Instance ?? throw new InvalidOperationException("NGame is not ready")).Quit();
 
     private static NCharacterSelectScreen Screen() =>
         ActiveScreenContext.Instance?.GetCurrentScreen() as NCharacterSelectScreen

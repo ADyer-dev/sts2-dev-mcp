@@ -44,6 +44,8 @@ internal sealed class FakeRunGame : IRunControlGame
 
     public bool RunStarting() => StartsOnReady;
 
+    public void Quit() => Calls.Add("quit");
+
     public void Abandon()
     {
         Calls.Add("abandon");
