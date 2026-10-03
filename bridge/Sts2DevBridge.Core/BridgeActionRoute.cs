@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Sts2DevBridge.Core;
 
 /// <summary>
-/// A POST route that changes game state. <see cref="BridgeRequestHandler"/> runs the Host and token checks first and
+/// A POST route that changes game state, registered with <see cref="BridgeRequestHandler.Map(IBridgeActionRoute)"/>, which runs the Host, token and method checks first and
 /// hands over only requests whose path matches <see cref="Path"/>; the route itself must check the
 /// <see cref="ActionGate"/> decision before doing anything.
 /// </summary>

@@ -31,7 +31,7 @@ public sealed class GameRunServiceTests : IAsyncDisposable
         game ??= new FakeRunGame();
         var route = new RunActionRoute(gate is null ? new ActionGateDecision(true, "test") : ActionGateDecision.Disabled(gate), instance, pid, game, new InlineDispatcher());
         var server = new BridgeHttpServer(new BridgeRequestHandler("tok", instance, pid,
-            _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])), TimeSpan.FromSeconds(1), null, [route]));
+            _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])), TimeSpan.FromSeconds(1)).Map(route));
         var port = server.Start();
         _servers.Add(server);
         DiscoveryFile.Write(_dir, TestPayloads.Record(pid: pid, port: port, instance: instance, token: "tok"));

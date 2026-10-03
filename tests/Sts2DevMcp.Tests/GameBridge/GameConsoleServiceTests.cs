@@ -32,7 +32,7 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
         run ??= (line, _) => { lock (_ran) _ran.Add(line); return Task.FromResult(new ConsoleOutcome(true, $"[gold]{line}[/gold] done")); };
         var route = new ConsoleRoute(gate ?? new ActionGateDecision(true, "test"), instance, pid, run);
         var server = new BridgeHttpServer(new BridgeRequestHandler("secret-token", instance, pid,
-            _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])), TimeSpan.FromSeconds(1), null, [route]));
+            _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])), TimeSpan.FromSeconds(1)).Map(route));
         var port = server.Start();
         _servers.Add(server);
         DiscoveryFile.Write(_dir, TestPayloads.Record(pid: pid, port: port, instance: instance, token: "secret-token"));

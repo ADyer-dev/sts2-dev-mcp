@@ -23,7 +23,7 @@ public class ConsoleRouteTests
         var route = new ConsoleRoute(gate ?? Open, "host", 4242, run, potions);
         return new BridgeRequestHandler(Token, "host", 4242,
             _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])),
-            timeout ?? TimeSpan.FromSeconds(1), null, [route]);
+            timeout ?? TimeSpan.FromSeconds(1)).Map(route);
     }
 
     private static HttpRequestHead Req(string body, string method = "POST", string path = ConsoleRoute.RoutePath, string? token = Token, string host = "127.0.0.1:1")
@@ -142,7 +142,7 @@ public class ConsoleRouteTests
     {
         var logged = new List<Exception>();
         var route = new ConsoleRoute(Open, "host", 4242, (_, _) => throw new InvalidOperationException("secret C:\\path"), null, logged.Add);
-        var h = new BridgeRequestHandler(Token, "host", 4242, _ => throw new NotSupportedException(), TimeSpan.FromSeconds(1), null, [route]);
+        var h = new BridgeRequestHandler(Token, "host", 4242, _ => throw new NotSupportedException(), TimeSpan.FromSeconds(1)).Map(route);
         var res = await h.HandleAsync(Req(Cmd("gold 1")), CancellationToken.None);
         Assert.Equal(HttpStatusCode.InternalServerError, res.Status);
         Assert.Equal(ConsoleRoute.CommandFailedCode, Code(res));

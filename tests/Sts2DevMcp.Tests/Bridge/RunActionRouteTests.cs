@@ -34,7 +34,7 @@ public class RunActionRouteTests
         // 200ms main-thread budget keeps the stalled-dispatcher test fast
         var handler = new BridgeRequestHandler(Token, "host", 4242,
             _ => Task.FromResult(new GameSnapshot("NMainMenu", new RunSnapshot(false, false, 0), [], [])),
-            TimeSpan.FromMilliseconds(200), null, [route]);
+            TimeSpan.FromMilliseconds(200)).Map(route);
         return (handler, game, dispatcher, errors);
     }
 

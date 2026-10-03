@@ -1,16 +1,18 @@
-# game_state: reading a running game
+# game bridge: reading and driving a running game
 
-`game_state` returns the live state of one Slay the Spire 2 copy for the verify harness (`../.claude/verify`).
-It is read-only end to end and the server never starts or ends a game. State-mutating routes (`game_console`,
-`game_run`) are separate, off by default and gated; see "action routes" below.
+Four tools talk to one Slay the Spire 2 copy through the `bridge/` mod for the verify harness (`../.claude/verify`):
+`game_state` and `game_screenshot` only read; `game_console` and `game_run` change the game and are off unless
+explicitly enabled (see "action routes"). The server never launches or closes a game.
 
 ## pieces and where they live
 
 - `bridge/Sts2DevBridge.Core` (net9.0, no game refs): protocol constants, discovery files, `StateSerializer`
   (snapshot to contract), the loopback http listener. The server references it for the wire contract; tests cover it.
 - `bridge/Sts2DevBridge` (code-only mod, single dll): compiles Core in, plus the only game-API code
-  (`GameStateSource`, `NodeContributionReader`, `GodotMainThreadDispatcher`). That code is verified in game only.
-- `src/Services/GameBridge` + `src/Tools/GameStateTools.cs`: locate, fetch, validate, filter.
+  (`GameStateSource`, `NodeContributionReader`, `GodotMainThreadDispatcher`, `GodotScreenSource`, `DevConsoleRunner`,
+  `RunControlGame`). That code is verified in game only.
+- `src/Services/GameBridge` + `src/Tools/Game*Tools.cs` (state, screenshot, console, run): locate, fetch, validate,
+  filter, map bridge errors to tool codes.
 - Why `bridge/` in this repo and not a boilerplate-style mod repo: the wire protocol and both ends change together
   in one commit; it is a dev tool, not content (no pck, BaseLib, Workshop listing), and having no
   `export_presets.cfg` keeps it out of the PR verify gate.
@@ -24,28 +26,21 @@ It is read-only end to end and the server never starts or ends a game. State-mut
 - Instance names come from the mp-test.ps1 switches: `--fastmp <mode>` is `host`, `--fastmp join --clientId N000`
   is `clientN`, no fastmp is `solo`.
 - Guards: token header `X-Sts2-Bridge-Token` (constant-time compare), Host header must be loopback (dns rebinding),
-  GET `/state` (plus gated POST action routes, see below), 8 KB request heads, 2 s read timeout, 4 concurrent connections, a 1.5 s main-thread budget (then 503).
+  one route table (`BridgeRequestHandler.Map`): GET `/state`, GET `/screenshot`, gated POST `/console` and `/run`;
+  a known path with the wrong method is 405, an unknown path 404. 8 KB request heads, 2 s read timeout, 4 concurrent connections, a 1.5 s main-thread budget (then 503).
+  The discovery file and every `/state` answer carry `protocol` (`BridgeProtocol.Version`); the server
+  refuses any other version with `bridge_invalid_response` (rebuild and redeploy the bridge).
   The response echoes the pid; the server rejects a mismatch (port reused by another process).
   Over the connection cap the bridge answers `429 busy`.
 - Stale files: `started_utc` is the game process start time. The server ignores a file whose pid is dead,
   inaccessible, or whose process started more than 5 s away from `started_utc` (pid reuse). At startup the bridge
   deletes such files, only `<pid>.json` files in its own folder that parse as a discovery record for that pid.
 
-## tool
+## game_state
 
 `game_state {instance: auto|host|client1..3|solo|<pid>, fields?: ["run.floor","players",...], timeoutMs: 100..10000 (default 2000)}`
 returns `{instance, pid, capturedUtc, state, warnings}`; `timeoutMs` is also forwarded to the bridge
-(`X-Sts2-Bridge-Timeout-Ms` = timeoutMs - 250, clamped to 100..10000 there) as its main-thread wait; `state` is the README contract. Errors carry a stable code
-(the SDK prefixes `An error occurred invoking 'game_state': `, so match the code as a substring):
-
-| code | meaning | harness exit |
-|---|---|---|
-| `bridge_unavailable` | no live discovery file, port refused (750 ms connect budget), or connection dropped | 3 |
-| `bridge_timeout` | connected but no answer in time, or 503 from a busy main thread | 1 (retryable) |
-| `bridge_busy` | bridge is up but its 4-connection cap is full (429, or connection closed without an answer) | 1 (retryable) |
-| `bridge_capture_failed` | bridge 500: a game API threw while reading state (boot, scene change) | 1 (retryable) |
-| `bridge_ambiguous` / `invalid_argument` | selector matched several copies / bad argument | 2 |
-| `bridge_unauthorized` / `bridge_invalid_response` | stale token / payload outside the contract or a stale bridge protocol (message says rebuild and redeploy the bridge) | 1 |
+(`X-Sts2-Bridge-Timeout-Ms` = timeoutMs - 250, clamped to 100..10000 there) as its main-thread wait; `state` is the README contract.
 
 The server validates strictly: vanilla fields are type-checked (first bad path named), unknown top-level keys,
 control characters, strings over 256 chars, deep or oversized mod values (>3 levels, >1 MB body) are dropped or fail.
@@ -58,15 +53,27 @@ node to Godot group `sts2_verify` and set meta `verify_collection` (e.g. `player
 optional `verify_order`, and `verify_props` (Dictionary of primitives; dotted keys nest, `potion_slots.0.id`).
 Colors become `#rrggbb`. A contribution can never override a vanilla player field.
 
-## install (the user deploys; building never does)
+## game_screenshot
 
-`dotnet build bridge/Sts2DevBridge/Sts2DevBridge.csproj -p:BridgeDeployDir="%LOCALAPPDATA%\sts2-mp-test\game\mods\"`
-puts `Sts2DevBridge.dll` + `.json` in the mp-test mirror; the game log then shows `Sts2DevBridge serving ...`.
+`game_screenshot {instance, region?: {x,y,w,h}, space?: reference|pixels, node?, saveAs?, includeImage?: true, timeoutMs?: 4000}`
+returns an mcp image block (png) plus a json text block
+`{instance, pid, capturedUtc, viewportWidth, viewportHeight, region{x,y,w,h}, width, height, bytes, sha256, path}`.
+`region` is the crop actually taken, in viewport pixels after scaling and clamping.
 
-## needs in-game verification
-
-Main-thread dispatch via `Callable.CallDeferred`, `RunManager.DebugOnlyGetState`, `TotalFloor` vs the floor counter,
-screen names (`NMapScreen` -> `map`), `LocalContext.NetId` for `local`, group/meta reading, mod load with `has_pck: false`.
+- Region: `space: reference` (default) is the harness format, 1920x1080 canvas units (`NGame.devResolution`), mapped
+  to pixels by the window's stretch transform (scale + letterbox offset). `space: pixels` is raw viewport pixels.
+  Edges snap outward to whole pixels and are clamped to the viewport; a region with no overlap is `invalid_argument`.
+- `node`: a node name (first `FindChild` match) or an absolute `/root/...` path; the Control's global rect (canvas
+  layers included) becomes the crop. Not together with `region`. Missing, non-Control or hidden nodes are `bridge_node_not_found`.
+- Bridge route `GET /screenshot`, same token, Host check and connection cap as `/state`; parameters travel in headers
+  (`X-Sts2-Bridge-Region: x,y,w,h`, `X-Sts2-Bridge-Space`, `X-Sts2-Bridge-Node`) so the request parser is unchanged.
+  The frame is grabbed on the main thread (half of `timeoutMs`); the copy, crop and png encode (`PngEncoder`, plain .net)
+  run on a worker thread. One capture at a time per game (429 otherwise). Body: json with `png_base64`.
+- Caps: viewport and region edges at most 8192 px, png at most 32 MB, server reads at most ~42.7 MB. Over the cap is `bridge_too_large`.
+- Files: `saveAs` (1-64 lowercase letters, digits, dashes) writes `<saveAs>.png` atomically into one folder:
+  `%LOCALAPPDATA%\sts2-dev-mcp\screenshots`, or `STS2_DEV_SCREENSHOT_DIR` when set. A tool argument never picks the folder,
+  so a prompt-injected call cannot write anywhere else. The harness sets `STS2_DEV_SCREENSHOT_DIR` per run and reads `path` back
+  (`scripts/call-tool.py` prints only text blocks, so the file is how it gets the bytes).
 
 ## action routes (state-mutating, gated)
 
@@ -104,22 +111,7 @@ dev-console line as that copy's local player through `POST /console` `{"command"
   are queued to every peer and land a moment later. Confirm with `game_state`.
 - A 503 / `bridge_timeout` means the command may or may not have run; read `game_state` before retrying.
 
-| code | meaning | harness exit |
-|---|---|---|
-| `bridge_actions_disabled` | gate closed: env var missing or game not in the mp-test mirror (message says which) | 3 |
-| `invalid_argument` | command outside the allowlist, bad amount, malformed or unknown potion id, bad timeoutMs, body too large | 2 |
-| `bridge_command_rejected` | the game ran the command and refused it (no run in progress, potion belt full) | 1 |
-| `bridge_command_failed` | bridge 500: the command threw in game; see the game log | 1 |
-| `bridge_invalid_response` | also: bridge older than the server (404/405 on `/console`); rebuild and redeploy the bridge | 1 |
-
-`bridge_unavailable`, `bridge_ambiguous`, `bridge_timeout`, `bridge_busy` and `bridge_unauthorized` mean the same as
-for `game_state`.
-
-Needs in-game verification: `NDevConsole._devConsole` reflection and `NDevConsole.Instance` timing, that debug commands
-are registered (the game enables them when modded), `ModelDb.AllPotions` ids, the co-op queueing of `gold`/`potion`,
-and the gate's `Environment.ProcessPath` under the mirror.
-
-## run control (`game_run`)
+## game_run
 
 `game_run {action, instance, character?, seed?, timeoutMs: 100..10000 (default 2000)}` returns
 `{instance, pid, action, status: done|started|waiting, detail}`. One tool with an action enum, not four tools: every action
@@ -143,14 +135,46 @@ checked before the first change, on the main thread, with the same timeout budge
 answered as `bridge_command_failed`, never thrown into the game. A timeout cancels work that has not started; work already
 running finishes, so after `bridge_timeout` read `game_state` before retrying.
 
-| code | meaning | harness exit |
-|---|---|---|
-| `bridge_actions_disabled` | gate closed: no `STS2_BRIDGE_ALLOW_ACTIONS=1` or not the mp-test mirror | 3 |
-| `bridge_invalid_state` | bridge 409: wrong screen, role or lobby state; the message says what to do first | 1 |
-| `bridge_command_failed` | bridge 500: a game API threw or the selection did not apply (game log has details) | 1 |
-| `invalid_argument` | bad action, character, seed, selector or timeout (also an unknown character id) | 2 |
-| shared codes | `bridge_unavailable` 3, `bridge_timeout` / `bridge_busy` / `bridge_unauthorized` 1, `bridge_ambiguous` 2, `bridge_invalid_response` 1 (also a bridge too old for `/run`) | as above |
+## error codes
 
-Needs in-game verification: lobby state after `Select()` on each copy, `SetReady` on clients without the embark button
-(the ui stays enabled; the run still begins when the host readies), the fastmp host reaching `map`, `SetSeed` taking effect,
-`RunManager.Abandon` on the fastmp host, and `Environment.ProcessPath` pointing into the hardlinked mirror.
+Every tool error starts with a stable code. The SDK prefixes `An error occurred invoking '<tool>': `, so match the
+code as a substring. One table for all four tools; the harness exit is the same whichever tool raised it.
+
+| code | tools | meaning | harness exit |
+|---|---|---|---|
+| `bridge_unavailable` | all | no live discovery file, port refused (750 ms connect budget), or connection dropped | 3 |
+| `bridge_actions_disabled` | console, run | gate closed: no `STS2_BRIDGE_ALLOW_ACTIONS=1` or the game is not in the mp-test mirror (message says which) | 3 |
+| `invalid_argument` | all | bad selector, `timeoutMs`, region, `saveAs`, action, character or seed; command outside the allowlist; body too large | 2 |
+| `bridge_ambiguous` | all | the selector matched several copies | 2 |
+| `bridge_too_large` | screenshot | viewport or png over the caps; crop smaller or shrink the window | 2 |
+| `bridge_timeout` | all | connected but no answer in time, or 503 from a busy main thread; for console/run read `game_state` before retrying | 1 (retryable) |
+| `bridge_busy` | all | 4-connection cap full or a screenshot already running (429, or connection closed without an answer) | 1 (retryable) |
+| `bridge_capture_failed` | state | bridge 500: a game API threw while reading state (boot, scene change) | 1 (retryable) |
+| `bridge_viewport_empty` | screenshot | the viewport has no pixels (window minimized, still booting) | 1 (retryable) |
+| `bridge_node_not_found` | screenshot | `node` matched nothing usable on the current screen | 1 (retryable) |
+| `bridge_invalid_state` | run | bridge 409: wrong screen, role or lobby state; the message says what to do first | 1 |
+| `bridge_command_rejected` | console | the game ran the command and refused it (no run in progress, potion belt full) | 1 |
+| `bridge_command_failed` | console, run | bridge 500: the command threw in game or the selection did not apply; see the game log | 1 |
+| `screenshot_save_failed` | screenshot | the screenshot folder is not writable | 1 |
+| `bridge_unauthorized` | all | stale token; restart that game copy | 1 |
+| `bridge_invalid_response` | all | payload outside the contract, a bridge protocol other than the server's, or a bridge without the route (404/405); rebuild and redeploy the bridge | 1 |
+
+## install (the user deploys; building never does)
+
+`dotnet build bridge/Sts2DevBridge/Sts2DevBridge.csproj -p:BridgeDeployDir="%LOCALAPPDATA%\sts2-mp-test\game\mods\"`
+puts `Sts2DevBridge.dll` + `.json` in the mp-test mirror; the game log then shows `Sts2DevBridge serving ...`.
+
+## needs in-game verification
+
+- `game_state`: Main-thread dispatch via `Callable.CallDeferred`, `RunManager.DebugOnlyGetState`, `TotalFloor` vs the floor counter,
+  screen names (`NMapScreen` -> `map`), `LocalContext.NetId` for `local`, group/meta reading, mod load with `has_pck: false`.
+- `game_screenshot`: `GetStretchTransform` values under each aspect setting (16:9 window, letterboxed 16:10,
+  fullscreen 2560x1440) and that the viewport image size equals the window size; `Window.Mode == Minimized` and the
+  empty-image path; viewport image format (rgb8 vs rgba8) and `Image.Convert`/`GetData` on a worker thread; `FindChild`
+  cost on a big scene; node rects under canvas layers.
+- `game_console`: `NDevConsole._devConsole` reflection and `NDevConsole.Instance` timing, that debug commands
+  are registered (the game enables them when modded), `ModelDb.AllPotions` ids, the co-op queueing of `gold`/`potion`,
+  and the gate's `Environment.ProcessPath` under the mirror.
+- `game_run`: lobby state after `Select()` on each copy, `SetReady` on clients without the embark button
+  (the ui stays enabled; the run still begins when the host readies), the fastmp host reaching `map`, `SetSeed` taking effect,
+  `RunManager.Abandon` on the fastmp host, and `Environment.ProcessPath` pointing into the hardlinked mirror.

@@ -63,21 +63,73 @@ public sealed class HttpRequestHead
 public sealed record BridgeResponse(HttpStatusCode Status, string Body);
 
 /// <summary>
-/// Authenticates and routes one request: <c>GET /state</c> (read-only) plus any POST action routes passed in, each of
-/// which checks the <see cref="ActionGate"/> itself. Host and token checks always run first.
+/// Authenticates and routes one request through a single route table: <c>GET /state</c> is registered by the
+/// constructor, read-only GET routes (e.g. <c>/screenshot</c>) and state-mutating POST action routes (each of which
+/// checks the <see cref="ActionGate"/> itself) are added with <see cref="Map(string, Func{HttpRequestHead, CancellationToken, Task{BridgeResponse}})"/>
+/// and <see cref="Map(IBridgeActionRoute)"/>. Host and token checks always run first, then the method check, then the route.
 /// </summary>
-/// <param name="token">Secret from the discovery file.</param>
-/// <param name="instance">Instance name echoed in the envelope.</param>
-/// <param name="pid">Process id echoed in the envelope.</param>
-/// <param name="capture">Takes a snapshot on the main thread.</param>
-/// <param name="captureTimeout">How long to wait for the main thread before answering 503.</param>
-/// <param name="onError">Optional logger for unexpected capture failures (details never reach the client).</param>
-/// <param name="actionRoutes">State-mutating POST routes; none means the bridge is read-only.</param>
-public sealed class BridgeRequestHandler(
-    string token, string instance, int pid, Func<CancellationToken, Task<GameSnapshot>> capture, TimeSpan captureTimeout, Action<Exception>? onError = null,
-    IReadOnlyList<IBridgeActionRoute>? actionRoutes = null)
+public sealed class BridgeRequestHandler
 {
-    private readonly byte[] _token = Encoding.UTF8.GetBytes(token);
+    /// <summary>One table entry: the only method the path accepts and its handler (must not throw).</summary>
+    private sealed record Route(string Method, Func<HttpRequestHead, CancellationToken, Task<BridgeResponse>> Handle);
+
+    private readonly byte[] _token;
+    private readonly string _instance;
+    private readonly int _pid;
+    private readonly Func<CancellationToken, Task<GameSnapshot>> _capture;
+    private readonly TimeSpan _captureTimeout;
+    private readonly Action<Exception>? _onError;
+
+    // filled before the server starts and only read afterwards, so a plain dictionary is safe across connections
+    private readonly Dictionary<string, Route> _routes = new(StringComparer.Ordinal);
+
+    /// <summary>Creates the handler with <c>GET /state</c> registered.</summary>
+    /// <param name="token">Secret from the discovery file.</param>
+    /// <param name="instance">Instance name echoed in the envelope.</param>
+    /// <param name="pid">Process id echoed in the envelope.</param>
+    /// <param name="capture">Takes a snapshot on the main thread.</param>
+    /// <param name="captureTimeout">How long to wait for the main thread before answering 503; also the default action budget.</param>
+    /// <param name="onError">Optional logger for unexpected capture failures (details never reach the client).</param>
+    public BridgeRequestHandler(
+        string token, string instance, int pid, Func<CancellationToken, Task<GameSnapshot>> capture, TimeSpan captureTimeout, Action<Exception>? onError = null)
+    {
+        _token = Encoding.UTF8.GetBytes(token);
+        _instance = instance;
+        _pid = pid;
+        _capture = capture;
+        _captureTimeout = captureTimeout;
+        _onError = onError;
+        Add(BridgeProtocol.StatePath, new Route("GET", ServeStateAsync));
+    }
+
+    /// <summary>
+    /// Adds a read-only GET route served after the host, token and method checks (e.g. <c>/screenshot</c>).
+    /// The route must not throw; it answers its own errors.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The path is already registered (routes never shadow each other).</exception>
+    public BridgeRequestHandler Map(string path, Func<HttpRequestHead, CancellationToken, Task<BridgeResponse>> route)
+    {
+        Add(path, new Route("GET", route));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a state-mutating POST route served after the host, token and method checks; the route receives the
+    /// size-capped body and the main-thread budget from <see cref="EffectiveTimeout"/>, and checks the gate itself.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The path is already registered (routes never shadow each other).</exception>
+    public BridgeRequestHandler Map(IBridgeActionRoute action)
+    {
+        Add(action.Path, new Route("POST",
+            (req, ct) => action.HandleAsync(req.Body, EffectiveTimeout(req.Header(BridgeProtocol.TimeoutHeader), _captureTimeout), ct)));
+        return this;
+    }
+
+    /// <summary>Registers one path; a duplicate is a wiring bug, so it fails at startup instead of silently replacing.</summary>
+    private void Add(string path, Route route)
+    {
+        if (!_routes.TryAdd(path, route)) throw new InvalidOperationException($"bridge route {path} is already registered");
+    }
 
     /// <summary>
     /// Main-thread wait for one request: the caller's header value clamped to the protocol range, or
@@ -96,21 +148,30 @@ public sealed class BridgeRequestHandler(
         var presented = Encoding.UTF8.GetBytes(req.Header(BridgeProtocol.TokenHeader) ?? "");
         if (!CryptographicOperations.FixedTimeEquals(presented, _token))
             return Error(HttpStatusCode.Unauthorized, "unauthorized", $"missing or wrong {BridgeProtocol.TokenHeader}; read it from the discovery file");
-        var action = actionRoutes?.FirstOrDefault(r => r.Path == req.Path);
-        if (action is not null)
+        if (!_routes.TryGetValue(req.Path, out var route))
         {
-            if (req.Method != "POST") return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", $"{req.Path} changes game state; use POST");
-            return await action.HandleAsync(req.Body, EffectiveTimeout(req.Header(BridgeProtocol.TimeoutHeader), captureTimeout), ct);
+            // unknown path: a non-GET is refused as a method first, matching the original read-only bridge
+            return req.Method == "GET"
+                ? Error(HttpStatusCode.NotFound, "not_found", $"no route {req.Path}; served: {string.Join(", ", _routes.Keys)}")
+                : Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", $"no route {req.Path}; reads use GET, actions use POST");
         }
-        if (req.Method != "GET") return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", $"{BridgeProtocol.StatePath} is read-only; use GET");
-        if (req.Path != BridgeProtocol.StatePath) return Error(HttpStatusCode.NotFound, "not_found", $"only {BridgeProtocol.StatePath} exists");
+        if (req.Method != route.Method)
+        {
+            var why = route.Method == "POST" ? "changes game state" : "is read-only";
+            return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", $"{req.Path} {why}; use {route.Method}");
+        }
+        return await route.Handle(req, ct);
+    }
 
+    /// <summary>Serves <c>GET /state</c>: main-thread snapshot within the request budget, wrapped in the envelope.</summary>
+    private async Task<BridgeResponse> ServeStateAsync(HttpRequestHead req, CancellationToken ct)
+    {
         GameSnapshot snap;
-        var wait = EffectiveTimeout(req.Header(BridgeProtocol.TimeoutHeader), captureTimeout);
+        var wait = EffectiveTimeout(req.Header(BridgeProtocol.TimeoutHeader), _captureTimeout);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            snap = await capture(cts.Token).WaitAsync(wait, ct);
+            snap = await _capture(cts.Token).WaitAsync(wait, ct);
         }
         catch (TimeoutException)
         {
@@ -119,7 +180,7 @@ public sealed class BridgeRequestHandler(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            onError?.Invoke(ex);
+            _onError?.Invoke(ex);
             return Error(HttpStatusCode.InternalServerError, "capture_failed", "reading game state failed; see the game log for Sts2DevBridge errors");
         }
 
@@ -127,8 +188,8 @@ public sealed class BridgeRequestHandler(
         var envelope = new JsonObject
         {
             ["protocol"] = BridgeProtocol.Version,
-            ["instance"] = instance,
-            ["pid"] = pid,
+            ["instance"] = _instance,
+            ["pid"] = _pid,
             ["captured_utc"] = DateTime.UtcNow.ToString("O"),
             ["state"] = state,
             ["warnings"] = new JsonArray(warnings.Select(w => (JsonNode?)JsonValue.Create(w)).ToArray()),
@@ -143,7 +204,7 @@ public sealed class BridgeRequestHandler(
         return name is "127.0.0.1" or "localhost" or "[::1]";
     }
 
-    private static BridgeResponse Error(HttpStatusCode status, string code, string message) =>
+    internal static BridgeResponse Error(HttpStatusCode status, string code, string message) =>
         new(status, new JsonObject { ["error"] = code, ["message"] = message }.ToJsonString());
 }
 

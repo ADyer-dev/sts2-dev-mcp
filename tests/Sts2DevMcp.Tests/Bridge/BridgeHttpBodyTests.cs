@@ -17,7 +17,7 @@ public sealed class BridgeHttpBodyTests : IAsyncDisposable
         var route = new ConsoleRoute(new ActionGateDecision(true, "test"), "host", 4242,
             (line, _) => { lock (_ran) _ran.Add(line); return Task.FromResult(new ConsoleOutcome(true, "ok")); });
         _server = new BridgeHttpServer(new BridgeRequestHandler(Token, "host", 4242,
-            _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])), TimeSpan.FromSeconds(1), null, [route]));
+            _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])), TimeSpan.FromSeconds(1)).Map(route));
         _port = _server.Start();
     }
 

@@ -78,6 +78,47 @@ public class BridgeHttpTests
         Assert.Equal(HttpStatusCode.NotFound, (await Handler().HandleAsync(Req(target: "/give_gold"), CancellationToken.None)).Status);
     }
 
+    /// <summary>action route stub that records whether it ran.</summary>
+    private sealed class StubAction(string path) : IBridgeActionRoute
+    {
+        public string Path => path;
+        public int Calls { get; private set; }
+
+        /// <summary>counts the call and answers 200.</summary>
+        public Task<BridgeResponse> HandleAsync(string body, TimeSpan wait, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(new BridgeResponse(HttpStatusCode.OK, "{}"));
+        }
+    }
+
+    [Fact]
+    public void Map_refuses_a_path_that_is_already_registered()
+    {
+        var h = Handler().Map("/shot", (_, _) => Task.FromResult(new BridgeResponse(HttpStatusCode.OK, "{}")));
+        Assert.Throws<InvalidOperationException>(() => h.Map("/shot", (_, _) => Task.FromResult(new BridgeResponse(HttpStatusCode.OK, "{}"))));
+        Assert.Throws<InvalidOperationException>(() => h.Map(new StubAction(BridgeProtocol.StatePath)));
+    }
+
+    [Fact]
+    public async Task Route_table_enforces_each_routes_method_after_auth()
+    {
+        var ran = 0;
+        var action = new StubAction("/act");
+        var h = Handler().Map("/shot", (_, _) => { ran++; return Task.FromResult(new BridgeResponse(HttpStatusCode.OK, "{}")); }).Map(action);
+
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await h.HandleAsync(Req(method: "POST", target: "/shot"), CancellationToken.None)).Status);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await h.HandleAsync(Req(method: "GET", target: "/act"), CancellationToken.None)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await h.HandleAsync(Req(method: "POST", target: "/act", token: "wrong"), CancellationToken.None)).Status);
+        Assert.Equal(0, ran);
+        Assert.Equal(0, action.Calls);
+
+        Assert.Equal(HttpStatusCode.OK, (await h.HandleAsync(Req(target: "/shot"), CancellationToken.None)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await h.HandleAsync(Req(method: "POST", target: "/act"), CancellationToken.None)).Status);
+        Assert.Equal(1, ran);
+        Assert.Equal(1, action.Calls);
+    }
+
     [Fact]
     public async Task Handle_returns_503_when_capture_hangs()
     {
