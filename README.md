@@ -115,6 +115,8 @@ dotnet build -c Release
 dotnet test tests/Sts2DevMcp.Tests          # unit + loopback tests, no game needed
 python scripts/smoke-test.py                # every tool once, over real stdio
 python scripts/call-tool.py ref_get_type '{"fullTypeName":"NMapDrawings"}'
+# call-tool runs the newer of bin/Debug and bin/Release (--dll overrides) and warns on stderr if it is older than the sources
+python scripts/test_call_tool.py            # call-tool unit tests
 ```
 
 Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery (including branch folders), reference status, process running, the Steam client probe and the ModUploader wrapper; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and the per-branch cache store; `hooks/` holds the client-side deploy gate; `scripts/` holds the installer, the self-updating launcher, the branch fetch and refresh scripts, and the two test drivers. Rehearse the upload path with `python scripts/call-tool.py workshop_deploy '{"repoPath":"...","changeNote":"...","dryRun":true}'`; no test ever performs a real upload.
