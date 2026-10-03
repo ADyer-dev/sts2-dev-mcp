@@ -17,4 +17,7 @@ public static class GameActionErrors
 
     /// <summary>The command threw inside the game (bridge 500); details are only in the game log.</summary>
     public const string CommandFailed = "bridge_command_failed";
+
+    /// <summary>The action does not fit the copy's screen, role or lobby (bridge 409 invalid_state); the message says what to do first.</summary>
+    public const string InvalidState = "bridge_invalid_state";
 }

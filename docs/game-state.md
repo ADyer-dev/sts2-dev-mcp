@@ -1,8 +1,8 @@
 # game_state: reading a running game
 
 `game_state` returns the live state of one Slay the Spire 2 copy for the verify harness (`../.claude/verify`).
-It is read-only end to end and the server never starts or ends a game. State-mutating routes (`game_console`)
-are separate, off by default and gated; see "action routes" below.
+It is read-only end to end and the server never starts or ends a game. State-mutating routes (`game_console`,
+`game_run`) are separate, off by default and gated; see "action routes" below.
 
 ## pieces and where they live
 
@@ -118,3 +118,39 @@ for `game_state`.
 Needs in-game verification: `NDevConsole._devConsole` reflection and `NDevConsole.Instance` timing, that debug commands
 are registered (the game enables them when modded), `ModelDb.AllPotions` ids, the co-op queueing of `gold`/`potion`,
 and the gate's `Environment.ProcessPath` under the mirror.
+
+## run control (`game_run`)
+
+`game_run {action, instance, character?, seed?, timeoutMs: 100..10000 (default 2000)}` returns
+`{instance, pid, action, status: done|started|waiting, detail}`. One tool with an action enum, not four tools: every action
+shares the same selector, gate, transport and error codes, and the harness maps one setup step to one or two calls.
+
+| action | where | what it does |
+|---|---|---|
+| `select_character {character}` | character select, any copy, before ready | presses that character's button (`NCharacterSelectButton.Select`, which calls `StartRunLobby.SetLocalCharacter`) and confirms the lobby took it |
+| `ready` | character select, co-op client | `StartRunLobby.SetReady(true)`; idempotent |
+| `start_run {character?, seed?}` | character select, host or solo | checks every client is ready (else `bridge_invalid_state` naming the unready ids), then selects, `SetSeed`, `SetReady(true)`; `started` = the lobby begins the run on every copy, `waiting` = a player is still connecting |
+| `abandon_run` | in a run, host or solo | `RunManager.Abandon()`: game over screen; in co-op the host disconnects every client, so relaunch for the next run |
+
+Harness mapping: `set_character{player:N}` = `select_character` on `host` (N=0) or `clientN`; `start_run{character,seed}` =
+`ready` on every client, then `start_run` on `host`, then `wait_for screen == map`. `ascension` is not supported.
+
+Safety: the bridge serves `POST /run` with `{"action","character"?,"seed"?}` (string values only, no other keys, 256 chars max,
+values pattern-checked, characters checked against `ModelDb.AllCharacters` and the profile's locks) through the shared action-route
+path: same host and token checks as `/state`, then the shared `ActionGate` (403 `actions_disabled`, tool code `bridge_actions_disabled`)
+unless `STS2_BRIDGE_ALLOW_ACTIONS=1` AND the exe lives in the stamped mp-test mirror, so the Steam install and real saves are never touched. Every precondition is
+checked before the first change, on the main thread, with the same timeout budget as `/state`; game exceptions are logged and
+answered as `bridge_command_failed`, never thrown into the game. A timeout cancels work that has not started; work already
+running finishes, so after `bridge_timeout` read `game_state` before retrying.
+
+| code | meaning | harness exit |
+|---|---|---|
+| `bridge_actions_disabled` | gate closed: no `STS2_BRIDGE_ALLOW_ACTIONS=1` or not the mp-test mirror | 3 |
+| `bridge_invalid_state` | bridge 409: wrong screen, role or lobby state; the message says what to do first | 1 |
+| `bridge_command_failed` | bridge 500: a game API threw or the selection did not apply (game log has details) | 1 |
+| `invalid_argument` | bad action, character, seed, selector or timeout (also an unknown character id) | 2 |
+| shared codes | `bridge_unavailable` 3, `bridge_timeout` / `bridge_busy` / `bridge_unauthorized` 1, `bridge_ambiguous` 2, `bridge_invalid_response` 1 (also a bridge too old for `/run`) | as above |
+
+Needs in-game verification: lobby state after `Select()` on each copy, `SetReady` on clients without the embark button
+(the ui stays enabled; the run still begins when the host readies), the fastmp host reaching `map`, `SetSeed` taking effect,
+`RunManager.Abandon` on the fastmp host, and `Environment.ProcessPath` pointing into the hardlinked mirror.

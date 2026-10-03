@@ -67,6 +67,7 @@ public sealed class BridgeActionClient(HttpClient http)
         return status switch
         {
             HttpStatusCode.BadRequest when code == "invalid_argument" => new(GameBridgeErrors.InvalidArgument, $"{where} refused the request: {message}"),
+            HttpStatusCode.Conflict when code == "invalid_state" => new(GameActionErrors.InvalidState, $"{where} refused the action: {message}"),
             HttpStatusCode.RequestEntityTooLarge => new(GameBridgeErrors.InvalidArgument, $"{where} refused the request body as too large"),
             HttpStatusCode.Unauthorized => new(GameBridgeErrors.Unauthorized, $"{where} rejected the token; the discovery file is stale, restart that game copy"),
             HttpStatusCode.Forbidden when code == ActionGate.DisabledCode => new(GameActionErrors.ActionsDisabled,

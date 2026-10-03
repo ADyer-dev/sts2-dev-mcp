@@ -24,6 +24,7 @@ public static class ActionRoutes
                 (line, ct) => dispatcher.InvokeAsync(() => console.Run(line), ct),
                 ct => dispatcher.InvokeAsync(console.PotionIds, ct),
                 onError),
+            new RunActionRoute(gate, instance, pid, new RunControlGame(), dispatcher, onError),
         ];
     }
 }
