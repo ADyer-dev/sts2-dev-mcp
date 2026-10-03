@@ -43,6 +43,7 @@ public static class BridgeEntry
             var handler = new BridgeRequestHandler(token, instance, pid,
                 ct => dispatcher.InvokeAsync(source.Capture, ct), CaptureTimeout,
                 ex => Logger.Error($"state capture failed: {ex}"));
+            ScreenshotRoute.Register(handler, instance, pid, dispatcher, CaptureTimeout);
             _server = new BridgeHttpServer(handler);
             var port = _server.Start();
 

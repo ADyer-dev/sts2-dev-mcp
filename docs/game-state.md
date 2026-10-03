@@ -66,3 +66,40 @@ puts `Sts2DevBridge.dll` + `.json` in the mp-test mirror; the game log then show
 
 Main-thread dispatch via `Callable.CallDeferred`, `RunManager.DebugOnlyGetState`, `TotalFloor` vs the floor counter,
 screen names (`NMapScreen` -> `map`), `LocalContext.NetId` for `local`, group/meta reading, mod load with `has_pck: false`.
+
+## game_screenshot
+
+`game_screenshot {instance, region?: {x,y,w,h}, space?: reference|pixels, node?, saveAs?, includeImage?: true, timeoutMs?: 4000}`
+returns an mcp image block (png) plus a json text block
+`{instance, pid, capturedUtc, viewportWidth, viewportHeight, region{x,y,w,h}, width, height, bytes, sha256, path}`.
+`region` is the crop actually taken, in viewport pixels after scaling and clamping.
+
+- Region: `space: reference` (default) is the harness format, 1920x1080 canvas units (`NGame.devResolution`), mapped
+  to pixels by the window's stretch transform (scale + letterbox offset). `space: pixels` is raw viewport pixels.
+  Edges snap outward to whole pixels and are clamped to the viewport; a region with no overlap is `invalid_argument`.
+- `node`: a node name (first `FindChild` match) or an absolute `/root/...` path; the Control's global rect (canvas
+  layers included) becomes the crop. Not together with `region`. Missing, non-Control or hidden nodes are `bridge_node_not_found`.
+- Bridge route `GET /screenshot`, same token, Host check and connection cap as `/state`; parameters travel in headers
+  (`X-Sts2-Bridge-Region: x,y,w,h`, `X-Sts2-Bridge-Space`, `X-Sts2-Bridge-Node`) so the request parser is unchanged.
+  The frame is grabbed on the main thread (half of `timeoutMs`); the copy, crop and png encode (`PngEncoder`, plain .net)
+  run on a worker thread. One capture at a time per game (429 otherwise). Body: json with `png_base64`.
+- Caps: viewport and region edges at most 8192 px, png at most 32 MB, server reads at most ~42.7 MB. Over the cap is `bridge_too_large`.
+- Files: `saveAs` (1-64 lowercase letters, digits, dashes) writes `<saveAs>.png` atomically into one folder:
+  `%LOCALAPPDATA%\sts2-dev-mcp\screenshots`, or `STS2_DEV_SCREENSHOT_DIR` when set. A tool argument never picks the folder,
+  so a prompt-injected call cannot write anywhere else. The harness sets `STS2_DEV_SCREENSHOT_DIR` per run and reads `path` back
+  (`scripts/call-tool.py` prints only text blocks, so the file is how it gets the bytes).
+
+| code | meaning | harness exit |
+|---|---|---|
+| `bridge_viewport_empty` | the viewport has no pixels (window minimized, still booting) | 1 (retryable) |
+| `bridge_node_not_found` | `node` matched nothing usable on the current screen | 1 (retryable) |
+| `bridge_too_large` | viewport or png over the caps; crop smaller or shrink the window | 2 |
+| `screenshot_save_failed` | the screenshot folder is not writable | 1 |
+| `bridge_invalid_response` | also: the running bridge has no `/screenshot` route (rebuild and redeploy it) | 1 |
+
+All `game_state` codes above apply with the same exits.
+
+Needs in-game verification: `GetStretchTransform` values under each aspect setting (16:9 window, letterboxed 16:10,
+fullscreen 2560x1440) and that the viewport image size equals the window size; `Window.Mode == Minimized` and the
+empty-image path; viewport image format (rgb8 vs rgba8) and `Image.Convert`/`GetData` on a worker thread; `FindChild`
+cost on a big scene; node rects under canvas layers.

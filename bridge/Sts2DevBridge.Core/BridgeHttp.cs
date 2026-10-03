@@ -69,6 +69,17 @@ public sealed class BridgeRequestHandler(
     string token, string instance, int pid, Func<CancellationToken, Task<GameSnapshot>> capture, TimeSpan captureTimeout, Action<Exception>? onError = null)
 {
     private readonly byte[] _token = Encoding.UTF8.GetBytes(token);
+    private readonly Dictionary<string, Func<HttpRequestHead, CancellationToken, Task<BridgeResponse>>> _routes = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Adds a read-only GET route served after the host, token and method checks (e.g. <c>/screenshot</c>).
+    /// The route must not throw; it answers its own errors.
+    /// </summary>
+    public BridgeRequestHandler Map(string path, Func<HttpRequestHead, CancellationToken, Task<BridgeResponse>> route)
+    {
+        _routes[path] = route;
+        return this;
+    }
 
     /// <summary>
     /// Main-thread wait for one request: the caller's header value clamped to the protocol range, or
@@ -88,6 +99,7 @@ public sealed class BridgeRequestHandler(
         if (!CryptographicOperations.FixedTimeEquals(presented, _token))
             return Error(HttpStatusCode.Unauthorized, "unauthorized", $"missing or wrong {BridgeProtocol.TokenHeader}; read it from the discovery file");
         if (req.Method != "GET") return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", "the bridge is read-only; use GET");
+        if (req.Path != BridgeProtocol.StatePath && _routes.TryGetValue(req.Path, out var route)) return await route(req, ct);
         if (req.Path != BridgeProtocol.StatePath) return Error(HttpStatusCode.NotFound, "not_found", $"only {BridgeProtocol.StatePath} exists");
 
         GameSnapshot snap;
@@ -128,7 +140,7 @@ public sealed class BridgeRequestHandler(
         return name is "127.0.0.1" or "localhost" or "[::1]";
     }
 
-    private static BridgeResponse Error(HttpStatusCode status, string code, string message) =>
+    internal static BridgeResponse Error(HttpStatusCode status, string code, string message) =>
         new(status, new JsonObject { ["error"] = code, ["message"] = message }.ToJsonString());
 }
 
