@@ -1,0 +1,12 @@
+{
+  "id": "Sts2DevBridge",
+  "name": "Sts2 Dev Bridge",
+  "author": "ADyer-dev",
+  "description": "Developer tool: serves read-only run state on 127.0.0.1 for the sts2-dev-mcp game_state tool. Changes nothing in the game.",
+  "version": "v0.1.0",
+  "min_game_version": "0.111.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}

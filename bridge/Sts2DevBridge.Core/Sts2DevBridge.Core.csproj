@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    game-independent half of the bridge: protocol constants, discovery files, state serialization and the
+    localhost http listener. no game or godot references, so the server and the tests use it directly and the
+    bridge mod compiles these sources into its own single dll.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Sts2DevBridge.Core</RootNamespace>
+    <AssemblyName>Sts2DevBridge.Core</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>
