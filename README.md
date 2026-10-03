@@ -25,6 +25,12 @@ Every push to `main` is built by the release workflow into a GitHub release tagg
 
 Working on the server itself: `scripts/install.ps1 -Build` publishes the checkout to `dist/local`, and `STS2_DEV_MCP_LOCAL=1` in the environment makes the launcher prefer it over releases. `STS2_DEV_MCP_REPO` points the launcher at a fork.
 
+### Startup
+
+The server does not depend on the directory Claude Code was started in. The host's content root is pinned to the server's own folder (`AppContext.BaseDirectory`), so an `appsettings*.json` in your mod repo is never loaded. The workspace root comes from `STS2MODS_ROOT`, or from the first ancestor of the server binary or the cwd that holds `sts2-mod-boilerplate` and `decompiled`.
+
+Before it starts the transport, the server runs a self check. The check needs a workspace root that contains `sts2-mod-boilerplate`. A missing `decompiled` does not fail it, so `ref_refresh_decompiled` can rebuild that folder. If the check fails, the server still connects but starts degraded: tools and resources stay listed, and every call returns an error that names the problem and the fix. The same message goes to stderr as one `sts2-dev-mcp: starting degraded: ...` line, which shows in `claude --debug` and the MCP server logs. Nothing goes to stdout.
+
 ## Tools
 
 | Tool | What it returns |
