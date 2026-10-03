@@ -4,7 +4,8 @@ namespace Sts2DevBridge.Core;
 /// Decides whether the bridge reports every unlock (characters, epochs, ancients, cards, relics, potions) for the
 /// local player. It follows the <see cref="ActionGate"/> decision exactly, so only mp-test mirror copies started
 /// with the opt-in ever qualify and the Steam install never does. Decided once at bridge start; the game-side
-/// patch never writes progress or saves, it only changes the in-memory unlock state the game derives from them.
+/// patch never writes the progress save; it changes only the in-memory unlock state the game derives from it, so
+/// run saves made in the mirror carry the derived unlock state.
 /// </summary>
 public static class UnlockAll
 {

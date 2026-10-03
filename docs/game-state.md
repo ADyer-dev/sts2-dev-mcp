@@ -110,7 +110,8 @@ install never qualifies.
   `ProgressSaveManager.GenerateUnlockState` (character select buttons, client lobby join via `JoinFlow`, compendium
   screens, single-player run start) and the host lobby's `AddLocalHostPlayer(new UnlockState(Progress))`, which skips
   GenerateUnlockState. Co-op unions every player's lobby unlock state, and every mirror copy reports all.
-- It never writes progress or saves; with the gate closed nothing is patched. A failure inside the postfix is logged
+- It never writes the progress save; run saves made in the mirror carry the derived unlock state. With the gate
+  closed nothing is patched. A failure inside the postfix is logged
   once and the game keeps its own unlock state.
 - Not covered (they read the progress save directly, not `UnlockState`): ascension levels, compendium "discovered"
   entries, bestiary filters, and the unlock state stored in an existing run save.
@@ -135,13 +136,18 @@ dev-console line as that copy's local player through `POST /console` `{"command"
   | `card <CARD_ID> [Hand\|Draw\|Discard\|Exhaust]` | `card STRIKE_IRONCLAD` or `card STRIKE_IRONCLAD Hand` | `ModelDb.AllCards` |
   | `help [command]` | `help gold` | |
 
-  Integers are plain decimal with an optional sign (no hex, separators or decimals). Pile names match
-  case-insensitively and are sent as the PileType enum name; None, Play and Deck are refused. Target indexes are
-  checked against the real creature count by the game. Everything else (win, die, kill, damage, heal, godmode,
+  Ids must match `^[A-Za-z][A-Za-z0-9_]*` (at most 64 chars), so mod content ids containing `-` (e.g.
+  `MYMOD-FOO_BAR`) cannot be used. Integers are plain decimal with an optional sign (no hex, separators or
+  decimals). Pile names match case-insensitively and are sent as the PileType enum name; None, Play and Deck are
+  refused. The target index is global, not relative to the caller: it indexes `CombatState.Creatures` (allies,
+  players in lobby order, then enemies), and the game checks it against the real count. Everything else (win, die, kill, damage, heal, godmode,
   unlock, travel, room, act, ...) is `invalid_argument`. Lines are at most 128 chars with no control characters.
 - The bridge calls the game's own `DevConsole.ProcessCommand`, so co-op behaves like typing it: every command except
-  `help` is networked, queued to every peer and lands a moment later. `power` and `block` need a combat in progress,
-  `fight` and `card` a run. Confirm with `game_state`.
+  `help` is networked, queued to every peer and lands a moment later. `fight` needs a run in progress
+  (the game refuses it cleanly otherwise). `card`, `power` and `block` need a combat in progress: outside combat the
+  bridge refuses them before the game sees them (`bridge_command_rejected`, "<cmd> needs a combat in progress; enter
+  one with fight <ENCOUNTER_ID>"), because CardConsoleCmd checks only for a run and would throw on every peer.
+  Confirm with `game_state`.
 - A 503 / `bridge_timeout` means the command may or may not have run; read `game_state` before retrying.
 
 ## game_run

@@ -58,8 +58,26 @@ public static partial class ConsoleCommandPolicy
     /// <summary>Block amount range; the game refuses negative block.</summary>
     public const int MinBlock = 0, MaxBlock = 999;
 
-    /// <summary>Creature index range in combat (0 is the issuing player's side, the game checks the real count).</summary>
+    /// <summary>
+    /// Creature index range in combat. The index is global, not relative to the issuing player: it indexes
+    /// CombatState.Creatures (allies, players in lobby order, then enemies). The game checks the real count.
+    /// </summary>
     public const int MinTargetIndex = 0, MaxTargetIndex = 15;
+
+    /// <summary>
+    /// Commands the bridge refuses outside combat. CardConsoleCmd checks only for a run, yet every allowed pile is a
+    /// combat pile and throws without one (on every peer in co-op); power and block need a combat state too.
+    /// </summary>
+    public static readonly IReadOnlySet<string> CombatOnlyCommands = new HashSet<string>(StringComparer.Ordinal) { "card", "power", "block" };
+
+    /// <summary>True when <paramref name="commandName"/> must only run while a combat is in progress.</summary>
+    /// <param name="commandName">Lower-case command name.</param>
+    public static bool NeedsCombat(string commandName) => CombatOnlyCommands.Contains(commandName);
+
+    /// <summary>Refusal text for a combat-only command run outside combat.</summary>
+    /// <param name="commandName">Lower-case command name.</param>
+    public static string NeedsCombatMessage(string commandName) =>
+        $"{commandName} needs a combat in progress; enter one with fight <ENCOUNTER_ID>";
 
     /// <summary>
     /// Piles <c>card</c> may target, as the exact PileType enum names. None, Play and Deck are left out: None and

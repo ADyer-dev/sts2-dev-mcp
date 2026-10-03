@@ -1,4 +1,5 @@
 using System.Reflection;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Debug;
 using Sts2DevBridge.Core;
@@ -29,6 +30,11 @@ public sealed class DevConsoleRunner
         catch (InvalidOperationException) { return new ConsoleOutcome(false, "the dev console is not created yet; wait for the main menu"); }
         if (ConsoleField.GetValue(node) is not GameDevConsole console)
             return new ConsoleOutcome(false, "the dev console is not ready yet; wait for the main menu");
+
+        // card, power and block throw outside combat (on every peer in co-op) while the caller still sees success
+        var name = line.Split(' ', 2)[0];
+        if (ConsoleCommandPolicy.NeedsCombat(name) && !CombatManager.Instance.IsInProgress)
+            return new ConsoleOutcome(false, ConsoleCommandPolicy.NeedsCombatMessage(name));
 
         var result = console.ProcessCommand(line);
         return new ConsoleOutcome(result.success, result.msg ?? "");

@@ -243,6 +243,17 @@ public class ConsoleCommandPolicyTests
         Assert.Null(ConsoleCommandPolicy.IdKindOf("help"));
     }
 
+    [Fact]
+    public void Only_card_power_and_block_need_combat()
+    {
+        Assert.Equal(["block", "card", "power"], ConsoleCommandPolicy.CombatOnlyCommands.Order().ToArray());
+        foreach (var name in new[] { "gold", "potion", "fight", "help" })
+            Assert.False(ConsoleCommandPolicy.NeedsCombat(name));
+        // the runner passes the first token of the canonical line, which is always lower-case
+        Assert.True(ConsoleCommandPolicy.NeedsCombat(Ok("CARD strike_ironclad").Name));
+        Assert.Equal("card needs a combat in progress; enter one with fight <ENCOUNTER_ID>", ConsoleCommandPolicy.NeedsCombatMessage("card"));
+    }
+
     [Theory]
     [InlineData("help a b")]
     [InlineData("help ../x")]

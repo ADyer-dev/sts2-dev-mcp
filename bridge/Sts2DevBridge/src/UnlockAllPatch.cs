@@ -14,7 +14,7 @@ namespace Sts2DevBridge;
 /// single-player run start) calls it, and the host lobby (<c>StartRunLobby.AddLocalHostPlayer</c> from character
 /// select, custom and daily runs) constructs it directly, bypassing GenerateUnlockState. A postfix cannot replace a
 /// constructed instance, so it copies <see cref="UnlockState.all"/>'s epochs, encounters and run count into the new
-/// instance. It never touches the progress save, any file, or any other object. Verified in game only; re-check the
+/// instance. It never writes the progress save; run saves made in the mirror carry the derived unlock state. Verified in game only; re-check the
 /// field names with ref_get_type after a game patch.
 /// </summary>
 public static class UnlockAllPatch
@@ -50,7 +50,6 @@ public static class UnlockAllPatch
         try
         {
             var all = UnlockState.all;
-            if (ReferenceEquals(__instance, all)) return;
             // the sets are the new instance's own; filling them in place leaves the readonly fields untouched
             if (EpochsField!.GetValue(__instance) is HashSet<string> epochs && EpochsField.GetValue(all) is HashSet<string> allEpochs)
                 epochs.UnionWith(allEpochs);

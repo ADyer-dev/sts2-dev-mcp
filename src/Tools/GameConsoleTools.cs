@@ -19,9 +19,11 @@ public static class GameConsoleTools
         "Run one dev-console command in a running Slay the Spire 2 copy that has the Sts2DevBridge mod, as that copy's local " +
         "player, and return the console output. Allowed: gold <-9999..9999> (adds gold), potion <POTION_ID> (procures a potion), " +
         "fight <ENCOUNTER_ID> (enters that combat; needs a run), power <POWER_ID> <-99..99> <target 0..15> (applies a power " +
-        "to the creature at that combat index), block <0..999> [target 0..15] (adds block; default the local player), " +
-        "card <CARD_ID> [Hand|Draw|Discard|Exhaust] (adds a card; default Hand), help [command]. Ids are upper snake case " +
-        "and are checked against the game catalog; nothing else is allowed. " +
+        "to the creature at that index), block <0..999> [target 0..15] (adds block; default the local player), " +
+        "card <CARD_ID> [Hand|Draw|Discard|Exhaust] (adds a card; default Hand), help [command]. power, block and card need " +
+        "a combat in progress. The target index is global, not relative to the caller: allies, players in lobby order, then " +
+        "enemies. Ids are upper snake case (letters, digits, underscores; no '-') and are checked against the game catalog; " +
+        "nothing else is allowed. " +
         "Mutating: only works when the game was launched from the mp-test mirror with STS2_BRIDGE_ALLOW_ACTIONS=1. " +
         "In co-op, every command except help is queued to all peers; the effect lands shortly after, so confirm with game_state. " +
         "Errors start with a stable code: bridge_actions_disabled (gate closed; message says why), invalid_argument, " +
