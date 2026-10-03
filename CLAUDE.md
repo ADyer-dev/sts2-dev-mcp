@@ -12,7 +12,8 @@ C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2
 - every env/ref result includes `ReferenceStatus`; every ref result includes the copyright reminder
 - child processes never inherit stdin (it is the protocol stream); `ProcessRunner` redirects and closes it
 - throw `McpException` for user-facing errors so the message reaches the client; other exceptions are hidden by the SDK
-- tool names are flat and prefixed by group: `env_`, `ref_`, `compendium_`, `scaffold_`, `build_`, `run_`, `knowledge_`, `workshop_`
+- tool names are flat and prefixed by group: `env_`, `ref_`, `compendium_`, `scaffold_`, `build_`, `run_`, `knowledge_`, `workshop_`, `game_`
+- `game_*` tools reach a running game only through the `bridge/` mod: it binds 127.0.0.1, checks the discovery-file token, and its build never deploys (opt-in `-p:BridgeDeployDir`). game-api access lives only in `bridge/Sts2DevBridge/src`; everything else stays in `bridge/Sts2DevBridge.Core` so it is unit-tested. bump `BridgeProtocol.Version` on any wire change. every state-mutating route goes through `ActionGate` (env `STS2_BRIDGE_ALLOW_ACTIONS=1` + mp-test mirror only) and an allowlist
 - the compendium returns facts (numbers, names, membership) and source-type citations, never prose summaries of algorithms; when an extractor cannot reduce a value it keeps the raw expression and adds a warning rather than dropping the record
 - rendered text (`TextRenderer`) substitutes only values the extractor proved; an unknown placeholder stays in braces and is listed in `unrendered`, never guessed. monster `ai` is the literal state graph read from `GenerateMoveStateMachine`; conditions and weights that are code stay as compacted source text
 - bump `CompendiumExtractor.Version` whenever the schema or extraction rules change so cached `*.compendium.json` files rebuild
@@ -21,7 +22,7 @@ C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2
 ## workflow
 
 - build: `dotnet build -c Release`
-- test: `python scripts/smoke-test.py` (all tools, real stdio) or `python scripts/call-tool.py <tool> '<json>'`
+- test: `dotnet test tests/Sts2DevMcp.Tests` (unit + loopback, no game), `python scripts/smoke-test.py` (all tools, real stdio) or `python scripts/call-tool.py <tool> '<json>'`
 - install for Claude Code: `powershell -File scripts/install.ps1` once; sessions then fetch the newest `build-*` release through `scripts/launch.cmd`. while changing the server, `install.ps1 -Build` plus `STS2_DEV_MCP_LOCAL=1` runs `dist/local` instead
 - never write to stdout from the launcher scripts; it is the protocol stream
 - xml doc comments on every public type and tool; inline comments lowercase and brief

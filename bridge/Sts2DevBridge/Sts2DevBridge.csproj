@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    in-game half of the bridge: a code-only mod (no pck, no baselib) that serves read-only run state on 127.0.0.1.
+    the game-independent sources from ../Sts2DevBridge.Core are compiled in so the mod ships as a single dll.
+
+      dotnet build bridge/Sts2DevBridge/Sts2DevBridge.csproj                         compile only, never deploys
+      dotnet build ... -p:BridgeDeployDir="<mods folder>\"                         also copies dll + manifest to <mods folder>/Sts2DevBridge/
+
+    game paths come from the boilerplate's Sts2PathDiscovery.props (override with -p:Sts2DataDir=...).
+    plain Microsoft.NET.Sdk instead of Godot.NET.Sdk: the mod defines no godot node types and exports no pck.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\..\sts2-mod-boilerplate\Sts2PathDiscovery.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\sts2-mod-boilerplate\Sts2PathDiscovery.props')" />
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <RootNamespace>Sts2DevBridge</RootNamespace>
+    <AssemblyName>Sts2DevBridge</AssemblyName>
+    <ModId>$(AssemblyName)</ModId>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- MSB3270: sts2.dll is platform-specific while the mod is anycpu; harmless -->
+    <NoWarn>$(NoWarn);MSB3270</NoWarn>
+    <AppOutputBase>$(MSBuildProjectDirectory)\</AppOutputBase>
+    <PathMap>$(AppOutputBase)=.\</PathMap>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+    <Compile Include="..\Sts2DevBridge.Core\**\*.cs" Exclude="..\Sts2DevBridge.Core\bin\**;..\Sts2DevBridge.Core\obj\**" LinkBase="Core" />
+    <None Include="$(ModId).json" />
+  </ItemGroup>
+
+  <!-- game assemblies; Private=false keeps them out of the output, the game provides them at runtime -->
+  <ItemGroup Condition="Exists('$(Sts2DataDir)')">
+    <Reference Include="sts2"><HintPath>$(Sts2DataDir)/sts2.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="GodotSharp"><HintPath>$(Sts2DataDir)/GodotSharp.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="CheckGameAssemblies" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(Sts2DataDir)' == '' or !Exists('$(Sts2DataDir)/sts2.dll')"
+           Text="sts2.dll not found in '$(Sts2DataDir)'. Pass -p:Sts2DataDir=&lt;game&gt;/data_sts2_windows_x86_64 or keep sts2-mod-boilerplate next to sts2-dev-mcp." />
+  </Target>
+
+  <!-- opt-in deploy only: an empty BridgeDeployDir copies nothing, so a plain build never touches a game folder -->
+  <Target Name="DeployBridge" AfterTargets="Build" Condition="'$(BridgeDeployDir)' != ''">
+    <PropertyGroup>
+      <BridgeTarget>$([MSBuild]::EnsureTrailingSlash('$(BridgeDeployDir)'))$(ModId)/</BridgeTarget>
+    </PropertyGroup>
+    <Message Importance="high" Text="Deploying $(ModId).dll and $(ModId).json to $(BridgeTarget)" />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)/$(ModId).json" DestinationFolder="$(BridgeTarget)" />
+  </Target>
+</Project>

@@ -11,8 +11,14 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <!-- git worktrees checked out under worktrees/ must not be globbed into this build -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);worktrees/**</DefaultItemExcludes>
+    <!-- bridge/ and tests/ are their own projects; globbing them here would compile them twice -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);worktrees/**;bridge/**;tests/**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- shared wire contract with the in-game bridge (protocol constants, discovery records) -->
+    <ProjectReference Include="bridge\Sts2DevBridge.Core\Sts2DevBridge.Core.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
