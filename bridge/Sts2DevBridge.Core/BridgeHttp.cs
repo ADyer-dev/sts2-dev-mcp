@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace Sts2DevBridge.Core;
 
-/// <summary>Request line and headers of one http/1.1 request. Bodies are never read: the bridge only serves GET.</summary>
+/// <summary>Request line, headers and (for POST action routes) the size-capped body of one http/1.1 request.</summary>
 public sealed class HttpRequestHead
 {
     private readonly Dictionary<string, string> _headers;
@@ -15,6 +15,12 @@ public sealed class HttpRequestHead
 
     /// <summary>Path without the query string.</summary>
     public string Path { get; }
+
+    /// <summary>Request body, empty unless a Content-Length was sent (see <see cref="BridgeHttpServer.MaxBodyBytes"/>).</summary>
+    public string Body { get; private init; } = "";
+
+    /// <summary>Copy of this request carrying <paramref name="body"/>.</summary>
+    public HttpRequestHead WithBody(string body) => new(Method, Path, _headers) { Body = body };
 
     private HttpRequestHead(string method, string path, Dictionary<string, string> headers)
     {
@@ -57,7 +63,8 @@ public sealed class HttpRequestHead
 public sealed record BridgeResponse(HttpStatusCode Status, string Body);
 
 /// <summary>
-/// Authenticates and routes one request. Only <c>GET /state</c> exists; the bridge has no write route by design.
+/// Authenticates and routes one request: <c>GET /state</c> (read-only) plus any POST action routes passed in, each of
+/// which checks the <see cref="ActionGate"/> itself. Host and token checks always run first.
 /// </summary>
 /// <param name="token">Secret from the discovery file.</param>
 /// <param name="instance">Instance name echoed in the envelope.</param>
@@ -65,8 +72,10 @@ public sealed record BridgeResponse(HttpStatusCode Status, string Body);
 /// <param name="capture">Takes a snapshot on the main thread.</param>
 /// <param name="captureTimeout">How long to wait for the main thread before answering 503.</param>
 /// <param name="onError">Optional logger for unexpected capture failures (details never reach the client).</param>
+/// <param name="actionRoutes">State-mutating POST routes; none means the bridge is read-only.</param>
 public sealed class BridgeRequestHandler(
-    string token, string instance, int pid, Func<CancellationToken, Task<GameSnapshot>> capture, TimeSpan captureTimeout, Action<Exception>? onError = null)
+    string token, string instance, int pid, Func<CancellationToken, Task<GameSnapshot>> capture, TimeSpan captureTimeout, Action<Exception>? onError = null,
+    IReadOnlyList<IBridgeActionRoute>? actionRoutes = null)
 {
     private readonly byte[] _token = Encoding.UTF8.GetBytes(token);
 
@@ -87,7 +96,13 @@ public sealed class BridgeRequestHandler(
         var presented = Encoding.UTF8.GetBytes(req.Header(BridgeProtocol.TokenHeader) ?? "");
         if (!CryptographicOperations.FixedTimeEquals(presented, _token))
             return Error(HttpStatusCode.Unauthorized, "unauthorized", $"missing or wrong {BridgeProtocol.TokenHeader}; read it from the discovery file");
-        if (req.Method != "GET") return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", "the bridge is read-only; use GET");
+        var action = actionRoutes?.FirstOrDefault(r => r.Path == req.Path);
+        if (action is not null)
+        {
+            if (req.Method != "POST") return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", $"{req.Path} changes game state; use POST");
+            return await action.HandleAsync(req.Body, EffectiveTimeout(req.Header(BridgeProtocol.TimeoutHeader), captureTimeout), ct);
+        }
+        if (req.Method != "GET") return Error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", $"{BridgeProtocol.StatePath} is read-only; use GET");
         if (req.Path != BridgeProtocol.StatePath) return Error(HttpStatusCode.NotFound, "not_found", $"only {BridgeProtocol.StatePath} exists");
 
         GameSnapshot snap;
@@ -141,6 +156,9 @@ public sealed class BridgeHttpServer(BridgeRequestHandler handler) : IAsyncDispo
 {
     /// <summary>Largest accepted request head.</summary>
     public const int MaxHeadBytes = 8192;
+
+    /// <summary>Largest accepted request body; action bodies are one short json object.</summary>
+    public const int MaxBodyBytes = 4096;
 
     private const int MaxConcurrent = 4;
     private const int MaxBusyResponders = 8;
@@ -225,18 +243,25 @@ public sealed class BridgeHttpServer(BridgeRequestHandler handler) : IAsyncDispo
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         timeout.CancelAfter(ReadTimeout);
         var stream = client.GetStream();
-        var head = await ReadHeadAsync(stream, timeout.Token);
+        var (head, extra) = await ReadHeadAsync(stream, timeout.Token);
 
         BridgeResponse res;
         if (head is null) res = new BridgeResponse(HttpStatusCode.BadRequest, "{\"error\":\"bad_request\",\"message\":\"request head too large or incomplete\"}");
         else if (!HttpRequestHead.TryParse(head, out var req, out var err)) res = new BridgeResponse(HttpStatusCode.BadRequest, $"{{\"error\":\"bad_request\",\"message\":\"{err}\"}}");
-        else res = await handler.HandleAsync(req!, _cts.Token);
+        else
+        {
+            var (withBody, bodyError) = await HttpBodyReader.ReadAsync(stream, req!, extra, MaxBodyBytes, timeout.Token);
+            res = bodyError ?? await handler.HandleAsync(withBody!, _cts.Token);
+        }
 
         await stream.WriteAsync(Format(res), _cts.Token);
     }
 
-    /// <summary>Reads up to the blank line; null when it exceeds <see cref="MaxHeadBytes"/> or the client stops early.</summary>
-    private static async Task<string?> ReadHeadAsync(System.Net.Sockets.NetworkStream stream, CancellationToken ct)
+    /// <summary>
+    /// Reads up to the blank line; null head when it exceeds <see cref="MaxHeadBytes"/> or the client stops early.
+    /// Bytes already read past the blank line are returned as the start of the body.
+    /// </summary>
+    private static async Task<(string? Head, byte[] Extra)> ReadHeadAsync(System.Net.Sockets.NetworkStream stream, CancellationToken ct)
     {
         var buf = new byte[MaxHeadBytes];
         var len = 0;
@@ -244,14 +269,14 @@ public sealed class BridgeHttpServer(BridgeRequestHandler handler) : IAsyncDispo
         {
             int n;
             try { n = await stream.ReadAsync(buf.AsMemory(len), ct); }
-            catch (OperationCanceledException) { return null; }
-            if (n == 0) return null;
+            catch (OperationCanceledException) { return (null, []); }
+            if (n == 0) return (null, []);
             len += n;
             var text = Encoding.ASCII.GetString(buf, 0, len);
             var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-            if (end >= 0) return text[..end];
+            if (end >= 0) return (text[..end], buf[(end + 4)..len]);
         }
-        return null;
+        return (null, []);
     }
 
     /// <inheritdoc />
