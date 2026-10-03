@@ -4,12 +4,12 @@ namespace Sts2DevBridge.Core;
 
 /// <summary>
 /// Wire constants shared by the in-game bridge and the sts2-dev-mcp server. Bump <see cref="Version"/> on any
-/// breaking change to the envelope or the discovery record; both sides reject a mismatch.
+/// breaking change to the envelope, the discovery record or the route set; both sides reject a mismatch.
 /// </summary>
 public static class BridgeProtocol
 {
-    /// <summary>Envelope and discovery record version.</summary>
-    public const int Version = 1;
+    /// <summary>Envelope and discovery record version; 2 adds /screenshot, /console and /run.</summary>
+    public const int Version = 2;
 
     /// <summary>Request header carrying the per-process secret from the discovery file.</summary>
     public const string TokenHeader = "X-Sts2-Bridge-Token";

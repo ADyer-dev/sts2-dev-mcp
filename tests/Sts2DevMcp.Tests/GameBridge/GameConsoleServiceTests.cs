@@ -169,11 +169,11 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
 
     [Theory]
     [InlineData("not json")]
-    [InlineData("{\"protocol\":1,\"pid\":4242,\"command\":\"gold 1\",\"success\":\"yes\",\"output\":\"\"}")]
-    [InlineData("{\"protocol\":1,\"pid\":9,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":2,\"pid\":4242,\"command\":\"gold 1\",\"success\":\"yes\",\"output\":\"\"}")]
+    [InlineData("{\"protocol\":2,\"pid\":9,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
     [InlineData("{\"protocol\":99,\"pid\":4242,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
-    [InlineData("{\"protocol\":1,\"pid\":4242,\"command\":\"kill\",\"success\":true,\"output\":\"\"}")]
-    [InlineData("{\"protocol\":1,\"pid\":4242,\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":2,\"pid\":4242,\"command\":\"kill\",\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":2,\"pid\":4242,\"success\":true,\"output\":\"\"}")]
     public async Task Malformed_or_mismatched_200_is_invalid_response(string body)
     {
         StartStub(StubHttpServer.Response(200, body));

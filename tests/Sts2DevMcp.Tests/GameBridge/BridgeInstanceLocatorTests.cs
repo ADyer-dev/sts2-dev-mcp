@@ -128,13 +128,15 @@ public sealed class BridgeInstanceLocatorTests : IDisposable
         Assert.Equal(10, Locator().Select("auto").Pid);
     }
 
-    [Fact]
-    public void Select_with_only_a_foreign_protocol_live_game_says_rebuild_the_bridge()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(99)]
+    public void Select_with_only_a_foreign_protocol_live_game_says_rebuild_the_bridge(int protocol)
     {
-        DiscoveryFile.Write(_dir, TestPayloads.Record(pid: 10) with { Protocol = 99 });
+        DiscoveryFile.Write(_dir, TestPayloads.Record(pid: 10) with { Protocol = protocol });
         _alive[10] = TestPayloads.Started;
         var ex = Assert.Throws<GameBridgeException>(() => Locator().Select("auto"));
         Assert.Equal(GameBridgeErrors.InvalidResponse, ex.Code);
-        Assert.Contains("rebuild", ex.Message);
+        Assert.Contains("rebuild and redeploy the bridge", ex.Message);
     }
 }

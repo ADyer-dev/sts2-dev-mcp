@@ -28,7 +28,7 @@ explicitly enabled (see "action routes"). The server never launches or closes a 
 - Guards: token header `X-Sts2-Bridge-Token` (constant-time compare), Host header must be loopback (dns rebinding),
   one route table (`BridgeRequestHandler.Map`): GET `/state`, GET `/screenshot`, gated POST `/console` and `/run`;
   a known path with the wrong method is 405, an unknown path 404. 8 KB request heads, 2 s read timeout, 4 concurrent connections, a 1.5 s main-thread budget (then 503).
-  The discovery file and every `/state` answer carry `protocol` (`BridgeProtocol.Version`); the server
+  The discovery file and every `/state` answer carry `protocol` (`BridgeProtocol.Version`, currently 2); the server
   refuses any other version with `bridge_invalid_response` (rebuild and redeploy the bridge).
   The response echoes the pid; the server rejects a mismatch (port reused by another process).
   Over the connection cap the bridge answers `429 busy`.

@@ -34,12 +34,14 @@ public class GameStateValidatorTests
         Assert.Equal(GameBridgeErrors.InvalidResponse, ex.Code);
     }
 
-    [Fact]
-    public void Validate_rejects_protocol_mismatch_with_upgrade_hint()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(99)]
+    public void Validate_rejects_protocol_mismatch_with_upgrade_hint(int protocol)
     {
         var env = TestPayloads.Envelope();
-        env["protocol"] = 99;
-        Assert.Contains("protocol", Invalid(env).Message);
+        env["protocol"] = protocol;
+        Assert.Contains("rebuild and redeploy the bridge", Invalid(env).Message);
     }
 
     [Fact]
