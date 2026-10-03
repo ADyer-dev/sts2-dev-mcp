@@ -9,8 +9,8 @@ namespace Sts2DevBridge;
 
 /// <summary>
 /// Mod entry point: starts the loopback listener and publishes the discovery file for this game process.
-/// No harmony patches; game state changes only through the action routes, which <see cref="ActionGate"/> keeps off
-/// unless explicitly enabled. Verified in game only.
+/// Game state changes only through the action routes and one harmony patch (<see cref="UnlockAllPatch"/>), all of
+/// which <see cref="ActionGate"/> keeps off unless explicitly enabled. Verified in game only.
 /// </summary>
 [ModInitializer(nameof(Initialize))]
 public static class BridgeEntry
@@ -43,6 +43,7 @@ public static class BridgeEntry
 
             // mutations stay off unless the env opt-in and the mp-test mirror both hold (see ActionGate)
             var gate = ActionGate.FromEnvironment();
+            ApplyUnlockAll(gate);
             var actions = ActionRoutes.Create(gate, instance, pid, dispatcher, ex => Logger.Error($"action failed: {ex}"));
 
             var handler = new BridgeRequestHandler(token, instance, pid,
@@ -70,6 +71,24 @@ public static class BridgeEntry
         catch (Exception ex)
         {
             Logger.Error($"{ModId} failed to start; game_state will report bridge_unavailable: {ex}");
+        }
+    }
+
+    /// <summary>
+    /// Patches unlock-state generation when the gate is open and logs one line either way. Runs before the http
+    /// listener so a listener failure cannot skip it; its own failure is logged and never stops the bridge.
+    /// </summary>
+    private static void ApplyUnlockAll(ActionGateDecision gate)
+    {
+        try
+        {
+            if (!UnlockAll.IsEnabled(gate)) { Logger.Info(UnlockAll.LogLine(ModId, gate)); return; }
+            if (UnlockAllPatch.Apply(new HarmonyLib.Harmony(ModId), out var error)) Logger.Info(UnlockAll.LogLine(ModId, gate));
+            else Logger.Error($"{ModId} unlock-all disabled: {error}");
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"{ModId} unlock-all disabled: patching failed: {ex}");
         }
     }
 }

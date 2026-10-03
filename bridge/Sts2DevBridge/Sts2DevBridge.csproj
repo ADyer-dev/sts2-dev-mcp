@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    in-game half of the bridge: a code-only mod (no pck, no baselib) that serves read-only run state on 127.0.0.1.
+    in-game half of the bridge: a code-only mod (no pck, no baselib) that serves read-only run state on 127.0.0.1;
+    with the action gate open it also serves the gated action routes and reports every unlock (UnlockAllPatch).
     the game-independent sources from ../Sts2DevBridge.Core are compiled in so the mod ships as a single dll.
 
       dotnet build bridge/Sts2DevBridge/Sts2DevBridge.csproj                         compile only, never deploys
@@ -38,6 +39,8 @@
   <ItemGroup Condition="Exists('$(Sts2DataDir)')">
     <Reference Include="sts2"><HintPath>$(Sts2DataDir)/sts2.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="GodotSharp"><HintPath>$(Sts2DataDir)/GodotSharp.dll</HintPath><Private>false</Private></Reference>
+    <!-- the game ships 0Harmony; used only by UnlockAllPatch, applied when the action gate is open -->
+    <Reference Include="0Harmony"><HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
   <Target Name="CheckGameAssemblies" BeforeTargets="BeforeBuild">

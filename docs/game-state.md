@@ -10,7 +10,7 @@ explicitly enabled (see "action routes"). The server never launches or closes a 
   (snapshot to contract), the loopback http listener. The server references it for the wire contract; tests cover it.
 - `bridge/Sts2DevBridge` (code-only mod, single dll): compiles Core in, plus the only game-API code
   (`GameStateSource`, `NodeContributionReader`, `GodotMainThreadDispatcher`, `GodotScreenSource`, `DevConsoleRunner`,
-  `RunControlGame`). That code is verified in game only.
+  `RunControlGame`, `UnlockAllPatch`). That code is verified in game only.
 - `src/Services/GameBridge` + `src/Tools/Game*Tools.cs` (state, screenshot, console, run): locate, fetch, validate,
   filter, map bridge errors to tool codes.
 - Why `bridge/` in this repo and not a boilerplate-style mod repo: the wire protocol and both ends change together
@@ -97,6 +97,23 @@ powershell -File ..\sts2-mod-boilerplate\scripts\mp-test.ps1 <usual args>
 ```
 
 Close the window (or `Remove-Item Env:STS2_BRIDGE_ALLOW_ACTIONS`) to turn it off for the next launch.
+
+## unlock-all in test copies
+
+When the action gate is open (same decision, made once at bridge start), the bridge reports every unlock for the
+local player: all characters, epochs, ancients, cards, relics and potions. The log says
+`Sts2DevBridge unlock-all ENABLED (action gate open)` or `Sts2DevBridge unlock-all disabled: <reason>`; the Steam
+install never qualifies.
+
+- How: one Harmony postfix (`UnlockAllPatch`) on the `UnlockState(ProgressState)` constructor copies
+  `UnlockState.all` into the new instance. That constructor is the one point every local-player path reaches:
+  `ProgressSaveManager.GenerateUnlockState` (character select buttons, client lobby join via `JoinFlow`, compendium
+  screens, single-player run start) and the host lobby's `AddLocalHostPlayer(new UnlockState(Progress))`, which skips
+  GenerateUnlockState. Co-op unions every player's lobby unlock state, and every mirror copy reports all.
+- It never writes progress or saves; with the gate closed nothing is patched. A failure inside the postfix is logged
+  once and the game keeps its own unlock state.
+- Not covered (they read the progress save directly, not `UnlockState`): ascension levels, compendium "discovered"
+  entries, bestiary filters, and the unlock state stored in an existing run save.
 
 ## game_console
 
