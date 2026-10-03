@@ -25,6 +25,6 @@ C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2
 - build: `dotnet build -c Release`
 - test: `dotnet test tests/Sts2DevMcp.Tests` (unit + loopback, no game), `python scripts/smoke-test.py` (all tools, real stdio) or `python scripts/call-tool.py <tool> '<json>'`
 - install for Claude Code: `powershell -File scripts/install.ps1` once; sessions then fetch the newest `build-*` release through `scripts/launch.cmd`. while changing the server, `install.ps1 -Build` plus `STS2_DEV_MCP_LOCAL=1` runs `dist/local` instead
-- a running session keeps the build it started with: after a merge to main, restart Claude Code to get new tools. `env_check_prerequisites` returns `ServerBuild.Stale` when a newer release exists
+- a running session keeps the build it started with: after a merge to main, restart Claude Code once the release workflow has finished to get new tools. `env_check_prerequisites` returns `ServerBuild.Stale` only when the newest release has commits the running build lacks (github compare), never on a bare tag mismatch
 - never write to stdout from the launcher scripts; it is the protocol stream
 - xml doc comments on every public type and tool; inline comments lowercase and brief
