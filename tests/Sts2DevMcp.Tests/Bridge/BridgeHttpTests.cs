@@ -150,7 +150,7 @@ public class BridgeHttpTests
         msg.Headers.Add(BridgeProtocol.TokenHeader, Token);
         using var res = await http.SendAsync(msg);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        Assert.Contains("\"protocol\":2", await res.Content.ReadAsStringAsync());
+        Assert.Contains($"\"protocol\":{BridgeProtocol.Version}", await res.Content.ReadAsStringAsync());
     }
 
     [Fact]

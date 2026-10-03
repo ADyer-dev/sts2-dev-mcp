@@ -63,6 +63,20 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
         Assert.Equal(["gold 25"], _ran);
     }
 
+    [Theory]
+    [InlineData("fight axebots_normal", "fight AXEBOTS_NORMAL")]
+    [InlineData("power strength_power -2 1", "power STRENGTH_POWER -2 1")]
+    [InlineData("block 12", "block 12")]
+    [InlineData("card strike_ironclad exhaust", "card STRIKE_IRONCLAD Exhaust")]
+    public async Task RunAsync_sends_canonical_combat_lines(string command, string canonical)
+    {
+        // the server has no catalog: pattern and range checks only, the bridge route here has none either
+        StartBridge();
+        var result = await Service().RunAsync("host", command, 2000, CancellationToken.None);
+        Assert.Equal(canonical, result.Command);
+        Assert.Equal([canonical], _ran);
+    }
+
     [Fact]
     public async Task RunAsync_picks_the_requested_instance()
     {
@@ -78,6 +92,11 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
     [InlineData("gold 100000")]
     [InlineData("potion ../x")]
     [InlineData("")]
+    [InlineData("block -1")]
+    [InlineData("power STRENGTH_POWER 100 0")]
+    [InlineData("card STRIKE_IRONCLAD Deck")]
+    [InlineData("fight")]
+    [InlineData("win")]
     public async Task Invalid_commands_fail_before_any_connection(string command)
     {
         // no bridge running: an invalid argument must win over bridge_unavailable
@@ -169,11 +188,11 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
 
     [Theory]
     [InlineData("not json")]
-    [InlineData("{\"protocol\":2,\"pid\":4242,\"command\":\"gold 1\",\"success\":\"yes\",\"output\":\"\"}")]
-    [InlineData("{\"protocol\":2,\"pid\":9,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":3,\"pid\":4242,\"command\":\"gold 1\",\"success\":\"yes\",\"output\":\"\"}")]
+    [InlineData("{\"protocol\":3,\"pid\":9,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
     [InlineData("{\"protocol\":99,\"pid\":4242,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
-    [InlineData("{\"protocol\":2,\"pid\":4242,\"command\":\"kill\",\"success\":true,\"output\":\"\"}")]
-    [InlineData("{\"protocol\":2,\"pid\":4242,\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":3,\"pid\":4242,\"command\":\"kill\",\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":3,\"pid\":4242,\"success\":true,\"output\":\"\"}")]
     public async Task Malformed_or_mismatched_200_is_invalid_response(string body)
     {
         StartStub(StubHttpServer.Response(200, body));
