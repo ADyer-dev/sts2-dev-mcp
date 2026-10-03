@@ -61,6 +61,9 @@ public interface IRunControlGame
 
     /// <summary>Abandons the run in progress (host or solo).</summary>
     void Abandon();
+
+    /// <summary>Asks the game to exit through its normal quit path (saves settings and profile, then ends the main loop).</summary>
+    void Quit();
 }
 
 /// <summary>Wire error codes of the run route (the gate uses <see cref="ActionGate.DisabledCode"/>, the handler method_not_allowed).</summary>
@@ -86,7 +89,7 @@ public static class RunActionErrors
 public sealed record RunActionError(HttpStatusCode Status, string Code, string Message);
 
 /// <summary>A completed action.</summary>
-/// <param name="Status">done, started (run is beginning) or waiting (host ready, lobby not begun).</param>
+/// <param name="Status">done, started (run is beginning), waiting (host ready, lobby not begun) or quitting (exit follows the response).</param>
 /// <param name="Detail">One line for the caller.</param>
 public sealed record RunActionOutcome(string Status, string Detail);
 
@@ -115,6 +118,8 @@ public static class RunControlRules
         RunAction.Ready => CheckLobby(view, mustBe: NetRole.Client, null, needCharacter: true),
         RunAction.StartRun => CheckLobby(view, mustBe: NetRole.Host, req.Character, needCharacter: req.Character is null) ?? CheckRemotesReady(view),
         RunAction.AbandonRun => CheckAbandon(view),
+        // quit is valid on every screen, role and run state
+        RunAction.Quit => null,
         _ => State($"unsupported action {req.Action}"),
     };
 
@@ -149,10 +154,17 @@ public static class RunControlRules
                 game.Abandon();
                 return RunActionResult.Ok("done", "run abandoned; the game moves to the game over screen and co-op clients are disconnected (relaunch for a new run)");
 
+            case RunAction.Quit:
+                // the route calls game.Quit after the response is flushed; doing it here would kill the reply
+                return RunActionResult.Ok(QuittingStatus, "the game is exiting; this copy stops answering shortly");
+
             default:
                 return RunActionResult.Fail(State($"unsupported action {req.Action}"));
         }
     }
+
+    /// <summary>Status of a quit outcome: accepted, the exit happens after the response.</summary>
+    public const string QuittingStatus = "quitting";
 
     /// <summary>Selects and confirms the lobby took it; null on success.</summary>
     private static RunActionResult? Select(IRunControlGame game, string id)

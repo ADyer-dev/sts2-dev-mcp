@@ -123,6 +123,9 @@ shares the same selector, gate, transport and error codes, and the harness maps 
 | `ready` | character select, co-op client | `StartRunLobby.SetReady(true)`; idempotent |
 | `start_run {character?, seed?}` | character select, host or solo | checks every client is ready (else `bridge_invalid_state` naming the unready ids), then selects, `SetSeed`, `SetReady(true)`; `started` = the lobby begins the run on every copy, `waiting` = a player is still connecting |
 | `abandon_run` | in a run, host or solo | `RunManager.Abandon()`: game over screen; in co-op the host disconnects every client, so relaunch for the next run |
+| `quit` | any screen, any copy (host or clientN) | answers `{"status":"quitting"}` first, then on the main thread (deferred about 250 ms so the reply flushes) calls `NGame.Quit()`, the same method the main menu quit button reaches after its confirm popup: it saves window settings, settings, prefs, progress and profile, then `GetTree().Quit()`. Never kills the process. A connection closed after the request counts as success |
+
+The harness uses `quit` to reset between scenarios. After an `abandon_run` co-op clients are disconnected, so a fresh co-op run needs a relaunch of every copy; quit then relaunch is the reset path. `quit` is behind the same gate as every action, so it never works in the Steam install.
 
 Harness mapping: `set_character{player:N}` = `select_character` on `host` (N=0) or `clientN`; `start_run{character,seed}` =
 `ready` on every client, then `start_run` on `host`, then `wait_for screen == map`. `ascension` is not supported.

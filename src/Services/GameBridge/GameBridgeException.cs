@@ -37,6 +37,9 @@ public sealed class GameBridgeException(string code, string message) : Exception
     /// <summary>One of <see cref="GameBridgeErrors"/>.</summary>
     public string Code { get; } = code;
 
+    /// <summary>True when the request was sent and the connection then closed before a full answer (the game may have exited).</summary>
+    public bool ClosedAfterSend { get; init; }
+
     /// <summary>Message shape sent to the mcp client: <c>code: message</c>.</summary>
     public string ToMcpMessage() => $"{Code}: {Message}";
 }

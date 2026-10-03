@@ -6,7 +6,7 @@ namespace Sts2DevMcp.Services.GameBridge;
 /// <param name="Instance">Instance that ran the action.</param>
 /// <param name="Pid">Its game process id.</param>
 /// <param name="Action">Wire name of the action.</param>
-/// <param name="Status">done, started (run is beginning) or waiting (host ready, lobby not begun).</param>
+/// <param name="Status">done, started (run is beginning) or waiting (host ready, lobby not begun) or quitting (game is exiting).</param>
 /// <param name="Detail">One line from the bridge on what happened or what to wait for.</param>
 public sealed record GameRunResult(string Instance, int Pid, string Action, string Status, string Detail);
 
@@ -20,7 +20,7 @@ public sealed class GameRunService(BridgeInstanceLocator locator, HttpClient htt
 {
     /// <summary>Runs one action on one instance.</summary>
     /// <param name="instance">host, client1..3, solo, a pid, or auto.</param>
-    /// <param name="action">select_character, ready, start_run or abandon_run.</param>
+    /// <param name="action">select_character, ready, start_run, abandon_run or quit.</param>
     /// <param name="character">Character id for select_character (required) or start_run (optional).</param>
     /// <param name="seed">Optional start_run seed.</param>
     /// <param name="timeoutMs">Whole-request budget, <see cref="GameStateService.MinTimeoutMs"/>..<see cref="GameStateService.MaxTimeoutMs"/>.</param>
@@ -34,7 +34,16 @@ public sealed class GameRunService(BridgeInstanceLocator locator, HttpClient htt
             throw new GameBridgeException(GameBridgeErrors.InvalidArgument, error);
 
         var record = locator.Select(instance);
-        var env = await new BridgeActionClient(http).PostAsync(record, RunActionRoute.RoutePath, req!.ToJson(), timeoutMs, ct);
-        return GameRunValidator.Validate(env, record, RunActionRequest.Wire(req.Action));
+        try
+        {
+            var env = await new BridgeActionClient(http).PostAsync(record, RunActionRoute.RoutePath, req!.ToJson(), timeoutMs, ct);
+            return GameRunValidator.Validate(env, record, RunActionRequest.Wire(req.Action));
+        }
+        // quit tears the process down, so a connection closed after the request was sent means it worked
+        catch (GameBridgeException ex) when (req!.Action == RunAction.Quit && ex.ClosedAfterSend)
+        {
+            return new GameRunResult(record.Instance, record.Pid, RunActionRequest.Wire(req.Action), RunControlRules.QuittingStatus,
+                "connection closed after the request; the game is exiting");
+        }
     }
 }

@@ -18,6 +18,9 @@ public enum RunAction
 
     /// <summary>Host or solo: abandon the run in progress (ends on the game over screen).</summary>
     AbandonRun,
+
+    /// <summary>Any copy, any screen: exit the game through its own quit path.</summary>
+    Quit,
 }
 
 /// <summary>
@@ -38,6 +41,7 @@ public sealed partial record RunActionRequest(RunAction Action, string? Characte
         (RunAction.Ready, "ready"),
         (RunAction.StartRun, "start_run"),
         (RunAction.AbandonRun, "abandon_run"),
+        (RunAction.Quit, "quit"),
     ];
 
     /// <summary>Comma-separated wire names, for error messages and tool descriptions.</summary>
@@ -61,7 +65,7 @@ public sealed partial record RunActionRequest(RunAction Action, string? Characte
             return false;
         }
         if (act == RunAction.SelectCharacter && character is null) { error = "character is required for select_character"; return false; }
-        if (act is RunAction.Ready or RunAction.AbandonRun && character is not null) { error = $"character is not allowed for {Wire(act)}"; return false; }
+        if (act is RunAction.Ready or RunAction.AbandonRun or RunAction.Quit && character is not null) { error = $"character is not allowed for {Wire(act)}"; return false; }
 
         if (seed is not null && !SeedPattern().IsMatch(seed)) { error = "seed must be 1-20 letters or digits"; return false; }
         if (act != RunAction.StartRun && seed is not null) { error = $"seed is only allowed for start_run, not {Wire(act)}"; return false; }
