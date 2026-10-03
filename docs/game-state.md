@@ -1,7 +1,8 @@
 # game_state: reading a running game
 
 `game_state` returns the live state of one Slay the Spire 2 copy for the verify harness (`../.claude/verify`).
-It is read-only end to end: the bridge has no write route and the server never starts or ends a game.
+It is read-only end to end and the server never starts or ends a game. State-mutating routes (`game_console`)
+are separate, off by default and gated; see "action routes" below.
 
 ## pieces and where they live
 
@@ -23,7 +24,7 @@ It is read-only end to end: the bridge has no write route and the server never s
 - Instance names come from the mp-test.ps1 switches: `--fastmp <mode>` is `host`, `--fastmp join --clientId N000`
   is `clientN`, no fastmp is `solo`.
 - Guards: token header `X-Sts2-Bridge-Token` (constant-time compare), Host header must be loopback (dns rebinding),
-  GET `/state` only, 8 KB request heads, 2 s read timeout, 4 concurrent connections, a 1.5 s main-thread budget (then 503).
+  GET `/state` (plus gated POST action routes, see below), 8 KB request heads, 2 s read timeout, 4 concurrent connections, a 1.5 s main-thread budget (then 503).
   The response echoes the pid; the server rejects a mismatch (port reused by another process).
   Over the connection cap the bridge answers `429 busy`.
 - Stale files: `started_utc` is the game process start time. The server ignores a file whose pid is dead,
@@ -66,3 +67,54 @@ puts `Sts2DevBridge.dll` + `.json` in the mp-test mirror; the game log then show
 
 Main-thread dispatch via `Callable.CallDeferred`, `RunManager.DebugOnlyGetState`, `TotalFloor` vs the floor counter,
 screen names (`NMapScreen` -> `map`), `LocalContext.NetId` for `local`, group/meta reading, mod load with `has_pck: false`.
+
+## action routes (state-mutating, gated)
+
+Every route that changes the game goes through one gate, `bridge/Sts2DevBridge.Core/ActionGate.cs`, evaluated once
+at bridge start and logged (`Sts2DevBridge actions ENABLED|disabled: <reason>`). Actions run only when BOTH hold:
+
+- the game process has `STS2_BRIDGE_ALLOW_ACTIONS=1` (exactly `1`);
+- its exe is under `%LOCALAPPDATA%\sts2-mp-test\game\` and that folder has mp-test.ps1's `.sts2-mp-test-mirror`
+  stamp. The Steam install never qualifies.
+
+Otherwise the route answers 403 `actions_disabled` with the reason. Host and token checks run first, so only an
+authenticated caller learns why. Action routes are POST only, with a `Content-Length` body of at most 4 KB
+(413 over, chunked refused). They use the same main-thread dispatcher and timeout header as `/state`.
+New action routes implement `IBridgeActionRoute` and are added in `bridge/Sts2DevBridge/src/ActionRoutes.cs`.
+
+Enable for a test run (PowerShell, same window that launches the games; child processes inherit the variable):
+
+```
+$env:STS2_BRIDGE_ALLOW_ACTIONS = '1'
+powershell -File ..\sts2-mod-boilerplate\scripts\mp-test.ps1 <usual args>
+```
+
+Close the window (or `Remove-Item Env:STS2_BRIDGE_ALLOW_ACTIONS`) to turn it off for the next launch.
+
+## game_console
+
+`game_console {command, instance: auto|host|client1..3|solo|<pid>, timeoutMs: 100..10000 (default 2000)}` runs one
+dev-console line as that copy's local player through `POST /console` `{"command": "..."}` and returns
+`{instance, pid, command, output}` (`command` is the canonical line, `output` has bbcode tags removed).
+
+- Allowlist (`ConsoleCommandPolicy`, applied by the server and again by the bridge): `gold <-9999..9999>`,
+  `potion <POTION_ID>` (upper snake case; the bridge also checks the id against `ModelDb.AllPotions`), `help [command]`.
+  Everything else is `invalid_argument`. Lines are at most 128 chars with no control characters.
+- The bridge calls the game's own `DevConsole.ProcessCommand`, so co-op behaves like typing it: `gold` and `potion`
+  are queued to every peer and land a moment later. Confirm with `game_state`.
+- A 503 / `bridge_timeout` means the command may or may not have run; read `game_state` before retrying.
+
+| code | meaning | harness exit |
+|---|---|---|
+| `bridge_actions_disabled` | gate closed: env var missing or game not in the mp-test mirror (message says which) | 3 |
+| `invalid_argument` | command outside the allowlist, bad amount, malformed or unknown potion id, bad timeoutMs, body too large | 2 |
+| `bridge_command_rejected` | the game ran the command and refused it (no run in progress, potion belt full) | 1 |
+| `bridge_command_failed` | bridge 500: the command threw in game; see the game log | 1 |
+| `bridge_invalid_response` | also: bridge older than the server (404/405 on `/console`); rebuild and redeploy the bridge | 1 |
+
+`bridge_unavailable`, `bridge_ambiguous`, `bridge_timeout`, `bridge_busy` and `bridge_unauthorized` mean the same as
+for `game_state`.
+
+Needs in-game verification: `NDevConsole._devConsole` reflection and `NDevConsole.Instance` timing, that debug commands
+are registered (the game enables them when modded), `ModelDb.AllPotions` ids, the co-op queueing of `gold`/`potion`,
+and the gate's `Environment.ProcessPath` under the mirror.
