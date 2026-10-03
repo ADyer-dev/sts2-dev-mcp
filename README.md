@@ -35,6 +35,7 @@ Working on the server itself: `scripts/install.ps1 -Build` publishes the checkou
 | `env_baselib_version` | installed BaseLib version; optionally whether a manifest's min_version is satisfied |
 | `env_mp_test_plan` | read-only plan for a local co-op test with no second player. Returns the boilerplate `mp-test.ps1` command (the only place launch arguments live), the mirror, log and save paths, whether a mirror copy is running or UDP 33771 is taken, and which copies still need the mod-warning acceptance. Starts nothing |
 | `game_state` | read-only live state of a running game copy (screen, run, players, gold, potions, mod ui values) through the `bridge/` mod on 127.0.0.1; select host, client1..3, solo or a pid. Errors start with a stable code (`bridge_unavailable` = no game or bridge). See `docs/game-state.md` |
+| `game_run` | run control for co-op verify tests: `select_character`, `ready` (client), `start_run` (host/solo), `abandon_run`. Refused (`bridge_actions_disabled`) unless the game runs from the mp-test mirror with `STS2_BRIDGE_ALLOW_ACTIONS=1`. See `docs/game-state.md` |
 | `ref_get_type` | decompiled C# of one type from the local reference repo |
 | `ref_inspect_pck` | file listing of the game's pck or a mod's pck |
 | `ref_search_localization` | matching localization tables in the pck, optionally extracted |
@@ -100,7 +101,8 @@ Adding `mcp__sts2-dev-mcp__workshop_deploy` to `permissions.ask` as well keeps t
 
 - Nothing writes under the game folder, Steam, or the Workshop content folder. `workshop_deploy` is the only tool whose effect leaves the machine; it needs `confirmUpload: true` per call, re-runs the prerequisites itself, and is gated client-side by `hooks/workshop-guard.js`.
 - `env_mp_test_plan` only plans a local co-op test; the server never starts or ends a game process. The user runs the boilerplate's `scripts/mp-test.ps1`.
-- `game_state` only reads: the bridge mod has no write route, binds 127.0.0.1 only and checks a per-process token. Building the bridge never deploys it; the user copies it into a mods folder.
+- `game_state` only reads: GET `/state`, binds 127.0.0.1 only and checks a per-process token. Building the bridge never deploys it; the user copies it into a mods folder.
+- `game_run` is the only bridge route that changes a game: POST only, same token and host checks, and the bridge refuses it unless that copy runs from `%LOCALAPPDATA%\sts2-mp-test\game` with `STS2_BRIDGE_ALLOW_ACTIONS=1`.
 - Reference tools refuse to run if the decompiled repo ever gains a git remote; that repo is local-only by design.
 - Every reference result carries a reminder that the decompiled code is Mega Crit's and is not to be copied into a mod.
 

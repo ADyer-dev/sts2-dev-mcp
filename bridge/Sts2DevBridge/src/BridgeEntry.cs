@@ -9,7 +9,8 @@ namespace Sts2DevBridge;
 
 /// <summary>
 /// Mod entry point: starts the loopback listener and publishes the discovery file for this game process.
-/// Read-only by design: no harmony patches, no writes to game state. Verified in game only.
+/// No harmony patches; game state changes only through the action routes, which <see cref="ActionGate"/> keeps off
+/// unless explicitly enabled. Verified in game only.
 /// </summary>
 [ModInitializer(nameof(Initialize))]
 public static class BridgeEntry
@@ -40,9 +41,13 @@ public static class BridgeEntry
             var source = new GameStateSource();
             var dispatcher = new GodotMainThreadDispatcher();
 
+            // mutations stay off unless the env opt-in and the mp-test mirror both hold (see ActionGate)
+            var gate = ActionGate.FromEnvironment();
+            var actions = ActionRoutes.Create(gate, instance, pid, dispatcher, ex => Logger.Error($"action failed: {ex}"));
+
             var handler = new BridgeRequestHandler(token, instance, pid,
                 ct => dispatcher.InvokeAsync(source.Capture, ct), CaptureTimeout,
-                ex => Logger.Error($"state capture failed: {ex}"));
+                ex => Logger.Error($"state capture failed: {ex}"), actions);
             _server = new BridgeHttpServer(handler);
             var port = _server.Start();
 
@@ -58,6 +63,7 @@ public static class BridgeEntry
 
             // the token is deliberately not logged: game logs get shared in bug reports
             Logger.Info($"{ModId} serving read-only state for '{instance}' on 127.0.0.1:{port} (discovery: {DiscoveryFile.PathFor(dir, pid)})");
+            Logger.Info($"{ModId} actions {(gate.Allowed ? "ENABLED" : "disabled")}: {gate.Reason}");
         }
         catch (Exception ex)
         {
