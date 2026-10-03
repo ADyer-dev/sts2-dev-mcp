@@ -28,7 +28,7 @@ explicitly enabled (see "action routes"). The server never launches or closes a 
 - Guards: token header `X-Sts2-Bridge-Token` (constant-time compare), Host header must be loopback (dns rebinding),
   one route table (`BridgeRequestHandler.Map`): GET `/state`, GET `/screenshot`, gated POST `/console` and `/run`;
   a known path with the wrong method is 405, an unknown path 404. 8 KB request heads, 2 s read timeout, 4 concurrent connections, a 1.5 s main-thread budget (then 503).
-  The discovery file and every `/state` answer carry `protocol` (`BridgeProtocol.Version`, currently 2); the server
+  The discovery file and every `/state` answer carry `protocol` (`BridgeProtocol.Version`, currently 3); the server
   refuses any other version with `bridge_invalid_response` (rebuild and redeploy the bridge).
   The response echoes the pid; the server rejects a mismatch (port reused by another process).
   Over the connection cap the bridge answers `429 busy`.
@@ -104,11 +104,27 @@ Close the window (or `Remove-Item Env:STS2_BRIDGE_ALLOW_ACTIONS`) to turn it off
 dev-console line as that copy's local player through `POST /console` `{"command": "..."}` and returns
 `{instance, pid, command, output}` (`command` is the canonical line, `output` has bbcode tags removed).
 
-- Allowlist (`ConsoleCommandPolicy`, applied by the server and again by the bridge): `gold <-9999..9999>`,
-  `potion <POTION_ID>` (upper snake case; the bridge also checks the id against `ModelDb.AllPotions`), `help [command]`.
-  Everything else is `invalid_argument`. Lines are at most 128 chars with no control characters.
-- The bridge calls the game's own `DevConsole.ProcessCommand`, so co-op behaves like typing it: `gold` and `potion`
-  are queued to every peer and land a moment later. Confirm with `game_state`.
+- Allowlist (`ConsoleCommandPolicy`, applied by the server and again by the bridge). Ids are upper snake case; the
+  server checks only patterns and ranges, the bridge also checks each id against the game catalog for its kind
+  (cached after the first non-empty read, skipped while the catalog is not loaded).
+
+  | command | canonical line | catalog |
+  |---|---|---|
+  | `gold <-9999..9999>` | `gold 100` | |
+  | `potion <POTION_ID>` | `potion FIRE_POTION` | `ModelDb.AllPotions` |
+  | `fight <ENCOUNTER_ID>` | `fight AXEBOTS_NORMAL` | `ModelDb.AllEncounters` |
+  | `power <POWER_ID> <-99..99> <target 0..15>` | `power STRENGTH_POWER 2 0` | `ModelDb.AllPowers` (same set ApplyPowerConsoleCmd builds) |
+  | `block <0..999> [target 0..15]` | `block 10` or `block 10 1` | |
+  | `card <CARD_ID> [Hand\|Draw\|Discard\|Exhaust]` | `card STRIKE_IRONCLAD` or `card STRIKE_IRONCLAD Hand` | `ModelDb.AllCards` |
+  | `help [command]` | `help gold` | |
+
+  Integers are plain decimal with an optional sign (no hex, separators or decimals). Pile names match
+  case-insensitively and are sent as the PileType enum name; None, Play and Deck are refused. Target indexes are
+  checked against the real creature count by the game. Everything else (win, die, kill, damage, heal, godmode,
+  unlock, travel, room, act, ...) is `invalid_argument`. Lines are at most 128 chars with no control characters.
+- The bridge calls the game's own `DevConsole.ProcessCommand`, so co-op behaves like typing it: every command except
+  `help` is networked, queued to every peer and lands a moment later. `power` and `block` need a combat in progress,
+  `fight` and `card` a run. Confirm with `game_state`.
 - A 503 / `bridge_timeout` means the command may or may not have run; read `game_state` before retrying.
 
 ## game_run
@@ -176,7 +192,8 @@ puts `Sts2DevBridge.dll` + `.json` in the mp-test mirror; the game log then show
   empty-image path; viewport image format (rgb8 vs rgba8) and `Image.Convert`/`GetData` on a worker thread; `FindChild`
   cost on a big scene; node rects under canvas layers.
 - `game_console`: `NDevConsole._devConsole` reflection and `NDevConsole.Instance` timing, that debug commands
-  are registered (the game enables them when modded), `ModelDb.AllPotions` ids, the co-op queueing of `gold`/`potion`,
+  are registered (the game enables them when modded), `ModelDb.AllPotions`/`AllEncounters`/`AllPowers`/`AllCards` ids,
+  the co-op queueing of every networked command,
   and the gate's `Environment.ProcessPath` under the mirror.
 - `game_run`: lobby state after `Select()` on each copy, `SetReady` on clients without the embark button
   (the ui stays enabled; the run still begins when the host readies), the fastmp host reaching `map`, `SetSeed` taking effect,

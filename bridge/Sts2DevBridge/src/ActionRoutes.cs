@@ -22,7 +22,7 @@ public static class ActionRoutes
         [
             new ConsoleRoute(gate, instance, pid,
                 (line, ct) => dispatcher.InvokeAsync(() => console.Run(line), ct),
-                ct => dispatcher.InvokeAsync(console.PotionIds, ct),
+                (kind, ct) => dispatcher.InvokeAsync(() => console.Ids(kind), ct),
                 onError),
             new RunActionRoute(gate, instance, pid, new RunControlGame(), dispatcher, onError),
         ];

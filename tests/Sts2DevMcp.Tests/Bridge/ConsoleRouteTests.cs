@@ -16,11 +16,11 @@ public class ConsoleRouteTests
     private BridgeRequestHandler Handler(
         ActionGateDecision? gate = null,
         Func<string, CancellationToken, Task<ConsoleOutcome>>? run = null,
-        Func<CancellationToken, Task<IReadOnlySet<string>?>>? potions = null,
+        Func<IdKind, CancellationToken, Task<IReadOnlySet<string>?>>? ids = null,
         TimeSpan? timeout = null)
     {
         run ??= (line, _) => { _ran.Add(line); return Task.FromResult(new ConsoleOutcome(true, $"ran {line}")); };
-        var route = new ConsoleRoute(gate ?? Open, "host", 4242, run, potions);
+        var route = new ConsoleRoute(gate ?? Open, "host", 4242, run, ids);
         return new BridgeRequestHandler(Token, "host", 4242,
             _ => Task.FromResult(new GameSnapshot(null, new RunSnapshot(false, false, 0), [], [])),
             timeout ?? TimeSpan.FromSeconds(1)).Map(route);
@@ -109,11 +109,27 @@ public class ConsoleRouteTests
         Assert.Empty(_ran);
     }
 
+    /// <summary>one id set per kind; records every kind the route asks for.</summary>
+    private readonly List<IdKind> _asked = [];
+
+    private Task<IReadOnlySet<string>?> Catalog(IdKind kind, CancellationToken _)
+    {
+        _asked.Add(kind);
+        IReadOnlySet<string> ids = kind switch
+        {
+            IdKind.Potion => new HashSet<string> { "FIRE_POTION" },
+            IdKind.Encounter => new HashSet<string> { "AXEBOTS_NORMAL" },
+            IdKind.Power => new HashSet<string> { "STRENGTH_POWER" },
+            IdKind.Card => new HashSet<string> { "STRIKE_IRONCLAD" },
+            _ => new HashSet<string>(),
+        };
+        return Task.FromResult<IReadOnlySet<string>?>(ids);
+    }
+
     [Fact]
     public async Task Unknown_potion_ids_are_rejected_against_the_game_catalog()
     {
-        IReadOnlySet<string> ids = new HashSet<string> { "FIRE_POTION" };
-        var h = Handler(potions: _ => Task.FromResult<IReadOnlySet<string>?>(ids));
+        var h = Handler(ids: Catalog);
         var bad = await h.HandleAsync(Req(Cmd("potion nope_potion")), CancellationToken.None);
         Assert.Equal(HttpStatusCode.BadRequest, bad.Status);
         Assert.Contains("NOPE_POTION", bad.Body);
@@ -121,11 +137,65 @@ public class ConsoleRouteTests
         Assert.Equal(["potion FIRE_POTION"], _ran);
     }
 
-    [Fact]
-    public async Task Unavailable_catalog_defers_the_potion_check_to_the_game()
+    [Theory]
+    [InlineData("fight axebots_normal", IdKind.Encounter, "fight AXEBOTS_NORMAL")]
+    [InlineData("power strength_power 2 0", IdKind.Power, "power STRENGTH_POWER 2 0")]
+    [InlineData("card strike_ironclad discard", IdKind.Card, "card STRIKE_IRONCLAD Discard")]
+    [InlineData("potion fire_potion", IdKind.Potion, "potion FIRE_POTION")]
+    public async Task Each_id_command_is_checked_against_its_own_catalog(string line, IdKind kind, string canonical)
     {
-        var h = Handler(potions: _ => Task.FromResult<IReadOnlySet<string>?>(null));
+        var res = await Handler(ids: Catalog).HandleAsync(Req(Cmd(line)), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, res.Status);
+        Assert.Equal(canonical, (string?)JsonNode.Parse(res.Body)!["command"]);
+        Assert.Equal([kind], _asked);
+        Assert.Equal([canonical], _ran);
+    }
+
+    [Theory]
+    [InlineData("fight STRENGTH_POWER", "unknown encounter id")]
+    [InlineData("power AXEBOTS_NORMAL 1 0", "unknown power id")]
+    [InlineData("card FIRE_POTION", "unknown card id")]
+    [InlineData("fight NOPE", "unknown encounter id")]
+    public async Task Ids_from_another_catalog_or_unknown_ids_answer_400(string line, string message)
+    {
+        var res = await Handler(ids: Catalog).HandleAsync(Req(Cmd(line)), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.BadRequest, res.Status);
+        Assert.Equal("invalid_argument", Code(res));
+        Assert.Contains(message, res.Body);
+        Assert.Empty(_ran);
+    }
+
+    [Theory]
+    [InlineData("gold 5")]
+    [InlineData("block 10 1")]
+    [InlineData("help")]
+    public async Task Commands_without_ids_never_fetch_a_catalog(string line)
+    {
+        var res = await Handler(ids: Catalog).HandleAsync(Req(Cmd(line)), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, res.Status);
+        Assert.Empty(_asked);
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"block -1\"}")]
+    [InlineData("{\"command\":\"power STRENGTH_POWER 2 16\"}")]
+    [InlineData("{\"command\":\"card STRIKE_IRONCLAD Deck\"}")]
+    [InlineData("{\"command\":\"godmode\"}")]
+    public async Task Out_of_range_or_disallowed_combat_lines_answer_400_before_any_catalog(string body)
+    {
+        var res = await Handler(ids: Catalog).HandleAsync(Req(body), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.BadRequest, res.Status);
+        Assert.Empty(_asked);
+        Assert.Empty(_ran);
+    }
+
+    [Fact]
+    public async Task Unavailable_catalog_defers_the_id_check_to_the_game()
+    {
+        var h = Handler(ids: (_, _) => Task.FromResult<IReadOnlySet<string>?>(null));
         Assert.Equal(HttpStatusCode.OK, (await h.HandleAsync(Req(Cmd("potion fire_potion")), CancellationToken.None)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await h.HandleAsync(Req(Cmd("fight anything_goes")), CancellationToken.None)).Status);
+        Assert.Equal(["potion FIRE_POTION", "fight ANYTHING_GOES"], _ran);
     }
 
     [Fact]

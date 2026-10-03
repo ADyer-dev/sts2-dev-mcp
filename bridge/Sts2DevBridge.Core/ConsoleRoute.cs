@@ -10,8 +10,9 @@ namespace Sts2DevBridge.Core;
 public sealed record ConsoleOutcome(bool Success, string Output);
 
 /// <summary>
-/// <c>POST /console</c> with <c>{"command":"gold 100"}</c>: gate check, allowlist validation, optional potion-id check
-/// against the game's catalog, then one console line on the main thread within the request's budget.
+/// <c>POST /console</c> with <c>{"command":"gold 100"}</c>: gate check, allowlist validation, optional id check
+/// against the game catalog for the command's <see cref="IdKind"/>, then one console line on the main thread within
+/// the request's budget.
 /// Answers 200 <c>{protocol,instance,pid,command,success,output}</c>, 403 actions_disabled, 400 invalid_argument,
 /// 503 capture_timeout (the command may or may not have run) or 500 command_failed (details only in the game log).
 /// </summary>
@@ -19,12 +20,12 @@ public sealed record ConsoleOutcome(bool Success, string Output);
 /// <param name="instance">Instance name echoed in the response.</param>
 /// <param name="pid">Process id echoed in the response.</param>
 /// <param name="run">Runs one canonical line on the main thread (game side: the dev console).</param>
-/// <param name="knownPotionIds">Game potion ids, or null when the catalog is not loaded yet (the game then reports unknown ids itself).</param>
+/// <param name="knownIds">Game ids for one catalog kind, or null when that catalog is not loaded yet (the game then reports unknown ids itself).</param>
 /// <param name="onError">Logger for unexpected failures.</param>
 public sealed class ConsoleRoute(
     ActionGateDecision gate, string instance, int pid,
     Func<string, CancellationToken, Task<ConsoleOutcome>> run,
-    Func<CancellationToken, Task<IReadOnlySet<string>?>>? knownPotionIds = null,
+    Func<IdKind, CancellationToken, Task<IReadOnlySet<string>?>>? knownIds = null,
     Action<Exception>? onError = null) : IBridgeActionRoute
 {
     /// <summary>Request path.</summary>
@@ -54,10 +55,11 @@ public sealed class ConsoleRoute(
         budget.CancelAfter(wait);
         try
         {
-            if (cmd!.Name == "potion" && knownPotionIds is not null)
+            // fetch only the catalog this command's id belongs to, then re-validate against it
+            if (ConsoleCommandPolicy.IdKindOf(cmd!.Name) is { } kind && knownIds is not null)
             {
-                var ids = await knownPotionIds(budget.Token).WaitAsync(budget.Token);
-                if (ids is not null && !ConsoleCommandPolicy.TryParse(line, ids.Contains, out cmd, out error)) return Invalid(error);
+                var ids = await knownIds(kind, budget.Token).WaitAsync(budget.Token);
+                if (ids is not null && !ConsoleCommandPolicy.TryParse(line, (k, id) => k == kind && ids.Contains(id), out cmd, out error)) return Invalid(error);
             }
             var outcome = await run(cmd!.Line, budget.Token).WaitAsync(budget.Token);
             var output = outcome.Output ?? "";
