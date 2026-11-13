@@ -24,7 +24,7 @@ public sealed partial class GameConsoleService(BridgeInstanceLocator locator, Ht
     /// <summary>Longest output returned to the client.</summary>
     public const int MaxOutputChars = ConsoleRoute.MaxOutputChars;
 
-    /// <summary>Runs one allowlisted console command in one instance.</summary>
+    /// <summary>Runs one console command that passes <see cref="ConsoleCommandPolicy"/> in one instance.</summary>
     /// <param name="instance">auto, host, client1..3, solo or a pid.</param>
     /// <param name="command">Console line, e.g. <c>gold 100</c>.</param>
     /// <param name="timeoutMs">Whole-request budget, <see cref="GameStateService.MinTimeoutMs"/>..<see cref="GameStateService.MaxTimeoutMs"/>.</param>

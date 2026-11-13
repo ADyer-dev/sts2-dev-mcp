@@ -8,8 +8,11 @@ namespace Sts2DevBridge.Core;
 /// </summary>
 public static class BridgeProtocol
 {
-    /// <summary>Envelope and discovery record version; 2 adds /screenshot, /console and /run; 3 adds fight, power, block and card to the /console allowlist.</summary>
-    public const int Version = 3;
+    /// <summary>
+    /// Envelope and discovery record version; 2 adds /screenshot, /console and /run; 3 adds fight, power, block and
+    /// card to /console; 4 makes /console accept every game command except the four in ConsoleCommandPolicy.DeniedCommands.
+    /// </summary>
+    public const int Version = 4;
 
     /// <summary>Request header carrying the per-process secret from the discovery file.</summary>
     public const string TokenHeader = "X-Sts2-Bridge-Token";

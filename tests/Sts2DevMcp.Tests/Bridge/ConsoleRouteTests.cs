@@ -38,7 +38,7 @@ public class ConsoleRouteTests
     private static string Code(BridgeResponse res) => (string)JsonNode.Parse(res.Body)!["error"]!;
 
     [Fact]
-    public async Task Runs_an_allowlisted_command_and_returns_the_console_output()
+    public async Task Runs_a_valid_command_and_returns_the_console_output()
     {
         var res = await Handler().HandleAsync(Req(Cmd("GOLD 100")), CancellationToken.None);
         Assert.Equal(HttpStatusCode.OK, res.Status);
@@ -71,6 +71,33 @@ public class ConsoleRouteTests
         Assert.Empty(_ran);
     }
 
+    [Theory]
+    [InlineData("damage 5 1")]
+    [InlineData("heal 10")]
+    [InlineData("relic BURNING_BLOOD")]
+    [InlineData("win run")]
+    [InlineData("unlock all")]
+    public async Task Closed_gate_refuses_every_newly_allowed_command(string line)
+    {
+        var res = await Handler(gate: ActionGateDecision.Disabled("off")).HandleAsync(Req(Cmd(line)), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.Forbidden, res.Status);
+        Assert.Equal(ConsoleRoute.ActionsDisabledCode, Code(res));
+        Assert.Empty(_ran);
+    }
+
+    [Theory]
+    [InlineData("DAMAGE 5 1", "damage 5 1")]
+    [InlineData("relic  BURNING_BLOOD", "relic BURNING_BLOOD")]
+    [InlineData("kill all", "kill all")]
+    public async Task Open_gate_runs_generic_commands_without_a_catalog(string line, string canonical)
+    {
+        var res = await Handler(ids: Catalog).HandleAsync(Req(Cmd(line)), CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, res.Status);
+        Assert.Equal(canonical, (string?)JsonNode.Parse(res.Body)!["command"]);
+        Assert.Empty(_asked);
+        Assert.Equal([canonical], _ran);
+    }
+
     [Fact]
     public async Task Auth_and_host_checks_run_before_the_gate()
     {
@@ -98,7 +125,9 @@ public class ConsoleRouteTests
     [InlineData("[]")]
     [InlineData("{}")]
     [InlineData("{\"command\":5}")]
-    [InlineData("{\"command\":\"kill\"}")]
+    [InlineData("{\"command\":\"sentry test\"}")]
+    [InlineData("{\"command\":\"CLOUD delete\"}")]
+    [InlineData("{\"command\":\"damage 5;cloud delete\"}")]
     [InlineData("{\"command\":\"gold 1\",\"extra\":true}")]
     [InlineData("{\"command\":\"gold 100000\"}")]
     public async Task Bad_bodies_answer_400_invalid_argument(string body)
@@ -180,7 +209,7 @@ public class ConsoleRouteTests
     [InlineData("{\"command\":\"block -1\"}")]
     [InlineData("{\"command\":\"power STRENGTH_POWER 2 16\"}")]
     [InlineData("{\"command\":\"card STRIKE_IRONCLAD Deck\"}")]
-    [InlineData("{\"command\":\"godmode\"}")]
+    [InlineData("{\"command\":\"leaderboard upload x 5\"}")]
     public async Task Out_of_range_or_disallowed_combat_lines_answer_400_before_any_catalog(string body)
     {
         var res = await Handler(ids: Catalog).HandleAsync(Req(body), CancellationToken.None);

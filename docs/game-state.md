@@ -122,9 +122,15 @@ install never qualifies.
 dev-console line as that copy's local player through `POST /console` `{"command": "..."}` and returns
 `{instance, pid, command, output}` (`command` is the canonical line, `output` has bbcode tags removed).
 
-- Allowlist (`ConsoleCommandPolicy`, applied by the server and again by the bridge). Ids are upper snake case; the
-  server checks only patterns and ranges, the bridge also checks each id against the game catalog for its kind
-  (cached after the first non-empty read, skipped while the catalog is not loaded).
+- Deny-list (`ConsoleCommandPolicy`, applied by the server and again by the bridge). Every command the game
+  registers runs except `sentry` (sends data to Mega Crit's crash server), `cloud` (deletes Steam Cloud saves),
+  `leaderboard` (uploads scores) and `achievement` (grants Steam achievements); those four are `invalid_argument` in
+  any letter case. The game reads only the first token as the command name and has no command separators.
+  Commands added by a game patch run without a bridge update; an unknown name reaches the game, which answers
+  "does not exist" (`bridge_command_rejected`).
+- Strictly validated commands. Ids are upper snake case; the server checks only patterns and ranges, the bridge
+  also checks each id against the game catalog for its kind (cached after the first non-empty read, skipped while
+  the catalog is not loaded).
 
   | command | canonical line | catalog |
   |---|---|---|
@@ -139,15 +145,32 @@ dev-console line as that copy's local player through `POST /console` `{"command"
   Ids must match `^[A-Za-z][A-Za-z0-9_]*` (at most 64 chars), so mod content ids containing `-` (e.g.
   `MYMOD-FOO_BAR`) cannot be used. Integers are plain decimal with an optional sign (no hex, separators or
   decimals). Pile names match case-insensitively and are sent as the PileType enum name; None, Play and Deck are
-  refused. The target index is global, not relative to the caller: it indexes `CombatState.Creatures` (allies,
-  players in lobby order, then enemies), and the game checks it against the real count. Everything else (win, die, kill, damage, heal, godmode,
-  unlock, travel, room, act, ...) is `invalid_argument`. Lines are at most 128 chars with no control characters.
-- The bridge calls the game's own `DevConsole.ProcessCommand`, so co-op behaves like typing it: every command except
-  `help` is networked, queued to every peer and lands a moment later. `fight` needs a run in progress
-  (the game refuses it cleanly otherwise). `card`, `power` and `block` need a combat in progress: outside combat the
-  bridge refuses them before the game sees them (`bridge_command_rejected`, "<cmd> needs a combat in progress; enter
-  one with fight <ENCOUNTER_ID>"), because CardConsoleCmd checks only for a run and would throw on every peer.
-  Confirm with `game_state`.
+  refused. The target index is global, not relative to the caller: it indexes `CombatState.Creatures` (the player
+  side, players in lobby order, then enemies), and the game checks it against the real count.
+- Every other command (generic rule): the name is letters, digits and underscores; at most 8 args, each 1..64
+  characters of `A-Z a-z 0-9 _ . : + -` (no separators, quotes, slashes or shell characters). Args are sent as typed
+  and the game command reports its own usage errors. Lines are at most 128 printable ascii chars. Argument formats
+  read from the decompiled commands:
+
+  | command | args | notes |
+  |---|---|---|
+  | `damage` | `<amount:int> [target-index:int]` | no target = every enemy; target indexes `CombatState.Creatures`; amount must be >= 0; checks the win condition after |
+  | `heal` | `<amount:int> [ally-index:int]` | no index = the local player; index indexes `CombatState.Allies` (the player-side part of `Creatures`, so the same number as for `damage`) |
+  | `relic` | `[add\|remove] <RELIC_ID>` | default `add`; id upper-cased, matched exactly, then by prefix, then by substring of `ModelDb.AllRelics`; needs a run |
+  | `kill` | `[enemy-index:int\|all]` | no arg = the first enemy; index indexes `CombatState.Enemies` only |
+  | `win` | `[run]` | no arg wins the combat; `run` wins the run |
+  | `energy`, `stars` | `<amount:int>` | combat only (the game refuses cleanly) |
+  | `draw` | `[count:int]` | default 1 |
+  | `upgrade` | `[hand-index:int]` | default 0 |
+  | `remove_card` | `<CARD_ID> [pile]` | |
+  | `unlock`, `room`, `event`, `act`, `travel`, `godmode`, `die`, `instant`, ... | see `help <command>` | |
+
+- The bridge calls the game's own `DevConsole.ProcessCommand`, so co-op behaves like typing it: networked commands
+  are queued to every peer, reported as success at once, and land a moment later. `fight` needs a run in progress
+  (the game refuses it cleanly otherwise). `card`, `power`, `block`, `draw`, `upgrade` and `heal` with an index need a
+  combat in progress: outside combat the bridge refuses them before the game sees them (`bridge_command_rejected`,
+  "<cmd> needs a combat in progress; enter one with fight <ENCOUNTER_ID>"), because those commands check only for a
+  run and then read a combat pile or combat state, which throws on every peer. Confirm with `game_state`.
 - A 503 / `bridge_timeout` means the command may or may not have run; read `game_state` before retrying.
 
 ## game_run
@@ -186,7 +209,7 @@ code as a substring. One table for all four tools; the harness exit is the same 
 |---|---|---|---|
 | `bridge_unavailable` | all | no live discovery file, port refused (750 ms connect budget), or connection dropped | 3 |
 | `bridge_actions_disabled` | console, run | gate closed: no `STS2_BRIDGE_ALLOW_ACTIONS=1` or the game is not in the mp-test mirror (message says which) | 3 |
-| `invalid_argument` | all | bad selector, `timeoutMs`, region, `saveAs`, action, character or seed; command outside the allowlist; body too large | 2 |
+| `invalid_argument` | all | bad selector, `timeoutMs`, region, `saveAs`, action, character or seed; denied or malformed console command; body too large | 2 |
 | `bridge_ambiguous` | all | the selector matched several copies | 2 |
 | `bridge_too_large` | screenshot | viewport or png over the caps; crop smaller or shrink the window | 2 |
 | `bridge_timeout` | all | connected but no answer in time, or 503 from a busy main thread; for console/run read `game_state` before retrying | 1 (retryable) |

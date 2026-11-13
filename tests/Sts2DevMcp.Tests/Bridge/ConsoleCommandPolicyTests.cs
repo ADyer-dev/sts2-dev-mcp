@@ -2,7 +2,7 @@ using Sts2DevBridge.Core;
 
 namespace Sts2DevMcp.Tests.Bridge;
 
-/// <summary>allowlist and argument validation shared by the server boundary and the bridge route.</summary>
+/// <summary>deny-list and argument validation shared by the server boundary and the bridge route.</summary>
 public class ConsoleCommandPolicyTests
 {
     private static ConsoleCommand Ok(string line, Func<IdKind, string, bool>? known = null)
@@ -42,7 +42,7 @@ public class ConsoleCommandPolicyTests
     [InlineData("help gold", "help gold")]
     [InlineData("help POTION", "help potion")]
     [InlineData("help fight", "help fight")]
-    public void Accepts_allowlisted_commands_and_canonicalizes(string line, string canonical)
+    public void Accepts_strict_commands_and_canonicalizes(string line, string canonical)
     {
         Assert.Equal(canonical, Ok(line).Line);
     }
@@ -83,28 +83,122 @@ public class ConsoleCommandPolicyTests
     }
 
     [Theory]
-    [InlineData("kill")]
-    [InlineData("die")]
-    [InlineData("win")]
-    [InlineData("getlogs x")]
-    [InlineData("dump")]
-    [InlineData("clear")]
-    [InlineData("exit")]
-    [InlineData("unlock all")]
+    [InlineData("sentry")]
+    [InlineData("sentry test")]
+    [InlineData("SENTRY status")]
+    [InlineData("Cloud delete")]
     [InlineData("cloud")]
-    [InlineData("travel 1")]
-    [InlineData("room shop")]
-    [InlineData("act 2")]
-    [InlineData("damage 10 1")]
-    [InlineData("heal 10")]
-    [InlineData("godmode")]
-    [InlineData("relic BURNING_BLOOD")]
-    [InlineData("remove_card STRIKE_IRONCLAD")]
-    public void Rejects_commands_outside_the_allowlist(string line)
+    [InlineData("leaderboard upload x 5")]
+    [InlineData("LeaderBoard")]
+    [InlineData("achievement unlock")]
+    [InlineData("ACHIEVEMENT")]
+    [InlineData("   sentry   test  ")]
+    public void Rejects_the_four_denied_commands_in_any_case(string line)
     {
         var err = Bad(line);
-        Assert.Contains("allowed", err);
-        Assert.Contains("gold", err);
+        Assert.Contains("denied", err);
+        Assert.Contains(line.Trim().Split(' ')[0].ToLowerInvariant(), err);
+    }
+
+    [Fact]
+    public void Denylist_is_exactly_the_four_commands_that_leave_the_machine()
+    {
+        Assert.Equal(["achievement", "cloud", "leaderboard", "sentry"], ConsoleCommandPolicy.DeniedCommands.Order().ToArray());
+    }
+
+    [Theory]
+    [InlineData("damage 10 1", "damage 10 1")]
+    [InlineData("damage 10", "damage 10")]
+    [InlineData("DAMAGE 999 3", "damage 999 3")]
+    [InlineData("heal 10", "heal 10")]
+    [InlineData("heal 10 0", "heal 10 0")]
+    [InlineData("relic BURNING_BLOOD", "relic BURNING_BLOOD")]
+    [InlineData("relic add burning_blood", "relic add burning_blood")]
+    [InlineData("relic remove BURNING_BLOOD", "relic remove BURNING_BLOOD")]
+    [InlineData("win", "win")]
+    [InlineData("win run", "win run")]
+    [InlineData("die", "die")]
+    [InlineData("kill", "kill")]
+    [InlineData("kill all", "kill all")]
+    [InlineData("kill 2", "kill 2")]
+    [InlineData("unlock all", "unlock all")]
+    [InlineData("godmode", "godmode")]
+    [InlineData("draw 3", "draw 3")]
+    [InlineData("energy 5", "energy 5")]
+    [InlineData("stars 2", "stars 2")]
+    [InlineData("travel", "travel")]
+    [InlineData("room SHOP", "room SHOP")]
+    [InlineData("act 2", "act 2")]
+    [InlineData("event SOME_EVENT", "event SOME_EVENT")]
+    [InlineData("remove_card STRIKE_IRONCLAD", "remove_card STRIKE_IRONCLAD")]
+    [InlineData("upgrade 0", "upgrade 0")]
+    [InlineData("fight AXEBOTS_NORMAL", "fight AXEBOTS_NORMAL")]
+    [InlineData("open loc-override", "open loc-override")]
+    [InlineData("getlogs test-feedback name", "getlogs test-feedback name")]
+    [InlineData("log  generic   debug", "log generic debug")]
+    [InlineData("afflict SOME_ID 2 0", "afflict SOME_ID 2 0")]
+    [InlineData("instant", "instant")]
+    [InlineData("help sentry", "help sentry")]
+    public void Accepts_every_other_command_with_generic_validation(string line, string canonical)
+    {
+        Assert.Equal(canonical, Ok(line).Line);
+    }
+
+    [Fact]
+    public void Generic_commands_keep_args_verbatim_and_lower_case_the_name()
+    {
+        var cmd = Ok("RELIC add Burning_Blood");
+        Assert.Equal("relic", cmd.Name);
+        Assert.Equal(["add", "Burning_Blood"], cmd.Args);
+    }
+
+    [Fact]
+    public void Generic_commands_never_query_the_catalog()
+    {
+        var calls = 0;
+        Ok("relic BURNING_BLOOD", (_, _) => { calls++; return false; });
+        Ok("damage 5 1", (_, _) => { calls++; return false; });
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData("damage 10;sentry test")]
+    [InlineData("damage 10 ; cloud delete")]
+    [InlineData("relic BURNING_BLOOD&&cloud")]
+    [InlineData("relic BURNING_BLOOD | cloud")]
+    [InlineData("relic `cloud`")]
+    [InlineData("relic $(cloud)")]
+    [InlineData("relic \"BURNING_BLOOD\"")]
+    [InlineData("relic BURNING/BLOOD")]
+    [InlineData("relic BURNING\\BLOOD")]
+    [InlineData("relic café")]
+    [InlineData("heal 5<0")]
+    [InlineData("1damage 5")]
+    [InlineData("dam-age 5")]
+    [InlineData("sentry;")]
+    public void Generic_validator_rejects_separators_and_unsafe_characters(string line) => Bad(line);
+
+    [Fact]
+    public void Generic_validator_rejects_newlines_control_characters_and_non_ascii_spaces()
+    {
+        Bad("damage 10" + (char)10 + "sentry test");
+        Bad("damage 10" + (char)13 + (char)10 + "cloud delete");
+        Bad("relic" + (char)9 + "BURNING_BLOOD");
+        Bad("relic" + (char)0x00A0 + "BURNING_BLOOD");
+        Bad("relic BURNING_BLOOD" + (char)0x200B);
+        // non-breaking space between name and denied word must not smuggle a different command name through
+        Bad("cloud" + (char)0x00A0 + "delete");
+    }
+
+    [Fact]
+    public void Generic_validator_bounds_length_and_arg_count()
+    {
+        Bad("relic " + new string('A', ConsoleCommandPolicy.MaxLineLength));
+        Bad("relic " + new string('A', 65));
+        Ok("relic " + new string('A', 64));
+        var many = "log " + string.Join(' ', Enumerable.Repeat("a", ConsoleCommandPolicy.MaxArgs + 1));
+        Assert.Contains($"{ConsoleCommandPolicy.MaxArgs}", Bad(many));
+        Ok("log " + string.Join(' ', Enumerable.Repeat("a", ConsoleCommandPolicy.MaxArgs)));
     }
 
     [Theory]
@@ -244,14 +338,27 @@ public class ConsoleCommandPolicyTests
     }
 
     [Fact]
-    public void Only_card_power_and_block_need_combat()
+    public void Combat_only_commands_are_the_ones_that_throw_without_a_combat()
     {
-        Assert.Equal(["block", "card", "power"], ConsoleCommandPolicy.CombatOnlyCommands.Order().ToArray());
-        foreach (var name in new[] { "gold", "potion", "fight", "help" })
+        Assert.Equal(["block", "card", "draw", "power", "upgrade"], ConsoleCommandPolicy.CombatOnlyCommands.Order().ToArray());
+        foreach (var name in new[] { "gold", "potion", "fight", "help", "relic", "heal", "damage", "kill", "win", "die", "energy", "stars" })
             Assert.False(ConsoleCommandPolicy.NeedsCombat(name));
         // the runner passes the first token of the canonical line, which is always lower-case
         Assert.True(ConsoleCommandPolicy.NeedsCombat(Ok("CARD strike_ironclad").Name));
         Assert.Equal("card needs a combat in progress; enter one with fight <ENCOUNTER_ID>", ConsoleCommandPolicy.NeedsCombatMessage("card"));
+    }
+
+    [Fact]
+    public void Heal_needs_combat_only_with_a_target_index()
+    {
+        // HealConsoleCmd reads CombatManager.DebugOnlyGetState().Allies only when an index is given
+        Assert.False(ConsoleCommandPolicy.LineNeedsCombat(Ok("heal 10").Line));
+        Assert.True(ConsoleCommandPolicy.LineNeedsCombat(Ok("heal 10 1").Line));
+        Assert.True(ConsoleCommandPolicy.LineNeedsCombat(Ok("draw 2").Line));
+        Assert.True(ConsoleCommandPolicy.LineNeedsCombat(Ok("upgrade 0").Line));
+        Assert.True(ConsoleCommandPolicy.LineNeedsCombat(Ok("block 5").Line));
+        Assert.False(ConsoleCommandPolicy.LineNeedsCombat(Ok("relic BURNING_BLOOD").Line));
+        Assert.False(ConsoleCommandPolicy.LineNeedsCombat(Ok("damage 5 1").Line));
     }
 
     [Theory]
@@ -276,16 +383,17 @@ public class ConsoleCommandPolicyTests
     }
 
     [Fact]
-    public void Usage_names_every_allowed_command()
+    public void Usage_names_every_strictly_validated_and_every_denied_command()
     {
-        foreach (var name in ConsoleCommandPolicy.AllowedCommands)
+        foreach (var name in ConsoleCommandPolicy.ValidatedCommands.Concat(ConsoleCommandPolicy.DeniedCommands))
             Assert.Contains(name, ConsoleCommandPolicy.Usage);
     }
 
     [Fact]
-    public void Allowlist_is_exactly_the_seven_commands()
+    public void Strict_validators_cover_exactly_the_seven_commands()
     {
-        Assert.Equal(["block", "card", "fight", "gold", "help", "potion", "power"], ConsoleCommandPolicy.AllowedCommands.Order().ToArray());
+        Assert.Equal(["block", "card", "fight", "gold", "help", "potion", "power"], ConsoleCommandPolicy.ValidatedCommands.Order().ToArray());
         Assert.Equal(["Hand", "Draw", "Discard", "Exhaust"], ConsoleCommandPolicy.AllowedPiles);
+        Assert.Empty(ConsoleCommandPolicy.ValidatedCommands.Intersect(ConsoleCommandPolicy.DeniedCommands));
     }
 }
