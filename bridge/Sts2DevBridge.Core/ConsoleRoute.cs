@@ -10,7 +10,7 @@ namespace Sts2DevBridge.Core;
 public sealed record ConsoleOutcome(bool Success, string Output);
 
 /// <summary>
-/// <c>POST /console</c> with <c>{"command":"gold 100"}</c>: gate check, allowlist validation, optional id check
+/// <c>POST /console</c> with <c>{"command":"gold 100"}</c>: gate check, <see cref="ConsoleCommandPolicy"/> validation, optional id check
 /// against the game catalog for the command's <see cref="IdKind"/>, then one console line on the main thread within
 /// the request's budget.
 /// Answers 200 <c>{protocol,instance,pid,command,success,output}</c>, 403 actions_disabled, 400 invalid_argument,

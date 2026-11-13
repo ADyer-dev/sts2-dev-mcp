@@ -88,7 +88,7 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("kill")]
+    [InlineData("sentry test")]
     [InlineData("gold 100000")]
     [InlineData("potion ../x")]
     [InlineData("")]
@@ -96,7 +96,8 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
     [InlineData("power STRENGTH_POWER 100 0")]
     [InlineData("card STRIKE_IRONCLAD Deck")]
     [InlineData("fight")]
-    [InlineData("win")]
+    [InlineData("achievement unlock")]
+    [InlineData("damage 5;cloud delete")]
     public async Task Invalid_commands_fail_before_any_connection(string command)
     {
         // no bridge running: an invalid argument must win over bridge_unavailable
@@ -188,11 +189,11 @@ public sealed class GameConsoleServiceTests : IAsyncDisposable
 
     [Theory]
     [InlineData("not json")]
-    [InlineData("{\"protocol\":3,\"pid\":4242,\"command\":\"gold 1\",\"success\":\"yes\",\"output\":\"\"}")]
-    [InlineData("{\"protocol\":3,\"pid\":9,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":4,\"pid\":4242,\"command\":\"gold 1\",\"success\":\"yes\",\"output\":\"\"}")]
+    [InlineData("{\"protocol\":4,\"pid\":9,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
     [InlineData("{\"protocol\":99,\"pid\":4242,\"command\":\"gold 1\",\"success\":true,\"output\":\"\"}")]
-    [InlineData("{\"protocol\":3,\"pid\":4242,\"command\":\"kill\",\"success\":true,\"output\":\"\"}")]
-    [InlineData("{\"protocol\":3,\"pid\":4242,\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":4,\"pid\":4242,\"command\":\"kill\",\"success\":true,\"output\":\"\"}")]
+    [InlineData("{\"protocol\":4,\"pid\":4242,\"success\":true,\"output\":\"\"}")]
     public async Task Malformed_or_mismatched_200_is_invalid_response(string body)
     {
         StartStub(StubHttpServer.Response(200, body));

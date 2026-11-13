@@ -185,7 +185,7 @@ public sealed class GameRunServiceTests : IAsyncDisposable
     [InlineData("{not json")]
     [InlineData("[]")]
     [InlineData("{\"protocol\":99,\"pid\":4242,\"action\":\"start_run\",\"status\":\"started\",\"detail\":\"x\"}")]
-    [InlineData("{\"protocol\":3,\"pid\":4242,\"action\":\"start_run\",\"status\":\"started\"}")]
+    [InlineData("{\"protocol\":4,\"pid\":4242,\"action\":\"start_run\",\"status\":\"started\"}")]
     public async Task Malformed_envelopes_are_invalid_response(string body)
     {
         StartStub(StubHttpServer.Response(200, body));
