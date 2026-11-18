@@ -116,6 +116,19 @@ install never qualifies.
 - Not covered (they read the progress save directly, not `UnlockState`): ascension levels, compendium "discovered"
   entries, bestiary filters, and the unlock state stored in an existing run save.
 
+## keep-drawing in test copies
+
+Godot stops rendering a minimized window, so its screenshot is `bridge_viewport_empty`; an unfocused, covered or
+off-screen window keeps drawing. When the action gate is open, the bridge keeps unattended mirror windows drawing.
+The log says `Sts2DevBridge keep-drawing ENABLED: ...` or `Sts2DevBridge keep-drawing disabled: <reason>`; the
+Steam install never qualifies.
+
+- At startup (deferred one frame) it sets the root window's `MinimizeDisabled`, which removes the minimize button.
+- If the window is minimized anyway (Win+M, Win+D), a screenshot request restores it with Win32
+  `ShowWindow(SW_SHOWNOACTIVATE)` at its last position (a parked window stays off-screen) without taking focus, logs
+  one line, and still answers `bridge_viewport_empty`; a retry a second later gets a fresh frame.
+- Park windows off-screen with `mp-test.ps1 -Park` and move them with `mp-windows.ps1 -Show|-Park` (boilerplate scripts).
+
 ## game_console
 
 `game_console {command, instance: auto|host|client1..3|solo|<pid>, timeoutMs: 100..10000 (default 2000)}` runs one
@@ -215,7 +228,7 @@ code as a substring. One table for all four tools; the harness exit is the same 
 | `bridge_timeout` | all | connected but no answer in time, or 503 from a busy main thread; for console/run read `game_state` before retrying | 1 (retryable) |
 | `bridge_busy` | all | 4-connection cap full or a screenshot already running (429, or connection closed without an answer) | 1 (retryable) |
 | `bridge_capture_failed` | state | bridge 500: a game API threw while reading state (boot, scene change) | 1 (retryable) |
-| `bridge_viewport_empty` | screenshot | the viewport has no pixels (window minimized, still booting) | 1 (retryable) |
+| `bridge_viewport_empty` | screenshot | the viewport has no pixels (window minimized, still booting); in the gated mirror a minimized window is restored without focus, so a retry works | 1 (retryable) |
 | `bridge_node_not_found` | screenshot | `node` matched nothing usable on the current screen | 1 (retryable) |
 | `bridge_invalid_state` | run | bridge 409: wrong screen, role or lobby state; the message says what to do first | 1 |
 | `bridge_command_rejected` | console | the game ran the command and refused it (no run in progress, potion belt full) | 1 |

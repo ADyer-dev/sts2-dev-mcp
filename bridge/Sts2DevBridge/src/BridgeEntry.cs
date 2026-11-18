@@ -44,13 +44,14 @@ public static class BridgeEntry
             // mutations stay off unless the env opt-in and the mp-test mirror both hold (see ActionGate)
             var gate = ActionGate.FromEnvironment();
             ApplyUnlockAll(gate);
+            ApplyKeepDrawing(gate);
             var actions = ActionRoutes.Create(gate, instance, pid, dispatcher, ex => Logger.Error($"action failed: {ex}"));
 
             var handler = new BridgeRequestHandler(token, instance, pid,
                 ct => dispatcher.InvokeAsync(source.Capture, ct), CaptureTimeout,
                 ex => Logger.Error($"state capture failed: {ex}"));
             foreach (var action in actions) handler.Map(action);
-            ScreenshotRoute.Register(handler, instance, pid, dispatcher, CaptureTimeout);
+            ScreenshotRoute.Register(handler, instance, pid, dispatcher, CaptureTimeout, KeepDrawing.IsEnabled(gate));
             _server = new BridgeHttpServer(handler);
             var port = _server.Start();
 
@@ -72,6 +73,29 @@ public static class BridgeEntry
         {
             Logger.Error($"{ModId} failed to start; game_state will report bridge_unavailable: {ex}");
         }
+    }
+
+    /// <summary>
+    /// When the gate is open, disables the root window's minimize button so unattended mirror windows keep drawing
+    /// (Godot skips rendering a minimized window). Deferred because the root window may not be ready at mod init.
+    /// Logs one line either way; a failure is logged and never stops the bridge.
+    /// </summary>
+    private static void ApplyKeepDrawing(ActionGateDecision gate)
+    {
+        Logger.Info(KeepDrawing.LogLine(ModId, gate));
+        if (!KeepDrawing.IsEnabled(gate)) return;
+        Callable.From(() =>
+        {
+            try
+            {
+                if (Engine.GetMainLoop() is SceneTree { Root: { } root }) root.MinimizeDisabled = true;
+                else Logger.Error($"{ModId} keep-drawing: no root window, minimize stays enabled");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"{ModId} keep-drawing: could not disable minimize: {ex.Message}");
+            }
+        }).CallDeferred();
     }
 
     /// <summary>
