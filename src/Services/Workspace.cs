@@ -19,6 +19,8 @@ public sealed class Workspace
     public string Root { get; }
     public string DecompiledDir => Path.Combine(Root, "decompiled");
     public string BoilerplateDir => Path.Combine(Root, "sts2-mod-boilerplate");
+    /// <summary>The thumbnail every mod made from the boilerplate starts with.</summary>
+    public string TemplateImagePath => Path.Combine(BoilerplateDir, "BoilerplateMod", "mod_image.png");
     public string DocsDir => Path.Combine(BoilerplateDir, "docs");
     public string ScriptsDir => Path.Combine(BoilerplateDir, "scripts");
     public string FrictionLogPath => Path.Combine(Root, ".claude", "friction-log.jsonl");

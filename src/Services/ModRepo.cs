@@ -60,6 +60,14 @@ public sealed class ModRepo
         return long.TryParse(raw, out var id) && id > 0 ? id : throw new McpException($"workshop/mod_id.txt must hold one numeric workshop item id, got '{raw}'");
     }
 
+    /// <summary>
+    /// True when the mod's thumbnail is a byte-for-byte copy of <paramref name="templateImagePath"/>, the boilerplate's own.
+    /// A missing file on either side is false; a missing thumbnail has its own check.
+    /// </summary>
+    public bool HasTemplateImage(string templateImagePath) =>
+        File.Exists(ImagePath) && File.Exists(templateImagePath)
+        && File.ReadAllBytes(ImagePath).AsSpan().SequenceEqual(File.ReadAllBytes(templateImagePath));
+
     /// <summary>Records the item id after a first upload so later uploads update instead of creating a duplicate.</summary>
     public void WriteItemId(long itemId)
     {
