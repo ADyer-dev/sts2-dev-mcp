@@ -15,7 +15,8 @@
 //                                                    ready: true, same repo, newer than MAX_AGE_MIN
 //     any miss -> exit 2 with the reason on stderr (the assistant must fix it, not reword)
 //   - when everything holds it prints a permissionDecision "ask" so claude code shows the
-//     owner exactly what is about to be uploaded and waits for their yes
+//     owner exactly what is about to be uploaded and waits for their yes; the prompt starts
+//     with a reminder when the mod still has the boilerplate thumbnail
 //
 // requirements:
 //   - fail closed: empty / malformed stdin, an unreadable stamp or an internal error blocks
@@ -86,7 +87,9 @@ function main() {
       if (!(ageMin >= 0 && ageMin <= MAX_AGE_MIN)) block(`the prerequisites stamp is ${isNaN(ageMin) ? 'undated' : Math.round(ageMin) + ' min old'} (limit ${MAX_AGE_MIN})`);
 
       const target = stamp.itemId ? `update workshop item ${stamp.itemId}` : 'create a NEW workshop item';
+      const thumbnail = (stamp.items || []).find((i) => i.item === 'thumbnail' && !i.ok);
       const reason =
+        (thumbnail ? `REMINDER: ${thumbnail.detail}. ` : '') +
         `steam workshop upload: ${stamp.modId} ${stamp.version} from ${stamp.repoPath} will ${target} ` +
         `with change note "${input.changeNote.trim()}". this leaves the machine and cannot be undone.`;
       process.stdout.write(

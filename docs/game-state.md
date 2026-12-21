@@ -1,6 +1,6 @@
 # game bridge: reading and driving a running game
 
-Four tools talk to one Slay the Spire 2 copy through the `bridge/` mod for the verify harness (`../.claude/verify`):
+Four tools talk to one Slay the Spire 2 copy through the `bridge/` mod:
 `game_state` and `game_screenshot` only read; `game_console` and `game_run` change the game and are off unless
 explicitly enabled (see "action routes"). The server never launches or closes a game.
 
