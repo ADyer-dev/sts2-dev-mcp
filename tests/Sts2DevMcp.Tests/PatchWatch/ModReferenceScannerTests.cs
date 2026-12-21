@@ -7,14 +7,14 @@ public sealed class ModReferenceScannerTests
 {
     private static readonly VanillaTypeIndex Index = VanillaTypeIndex.FromPaths(
     [
-        "main/sts2/MegaCrit.Sts2.Core.Models.Relics/Anchor.cs",
-        "main/sts2/MegaCrit.Sts2.Core.Models.Relics/BoomingConch.cs",
-        "main/sts2/MegaCrit.Sts2.Core.Models.Relics/Orichalcum.cs",
-        "main/sts2/MegaCrit.Sts2.Core.Models.Relics/Lantern.cs",
-        "main/sts2/MegaCrit.Sts2.Core.Combat/CombatManager.cs",
-        "main/sts2/MegaCrit.Sts2.Core.Commands/CreatureCmd.cs",
-        "main/baselib/BaseLib.Config/ModConfig.cs",
-    ], "main");
+        "sts2/MegaCrit.Sts2.Core.Models.Relics/Anchor.cs",
+        "sts2/MegaCrit.Sts2.Core.Models.Relics/BoomingConch.cs",
+        "sts2/MegaCrit.Sts2.Core.Models.Relics/Orichalcum.cs",
+        "sts2/MegaCrit.Sts2.Core.Models.Relics/Lantern.cs",
+        "sts2/MegaCrit.Sts2.Core.Combat/CombatManager.cs",
+        "sts2/MegaCrit.Sts2.Core.Commands/CreatureCmd.cs",
+        "baselib/BaseLib.Config/ModConfig.cs",
+    ]);
 
     [Fact]
     public void FindsTypeofNameofAndQualifiedReferences()

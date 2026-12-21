@@ -18,11 +18,13 @@ public static partial class CommandCalls
     public static HashSet<string> Extract(string source) =>
         CallRegex().Matches(source).Select(m => $"{m.Groups[1].Value}.{m.Groups[2].Value}").ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>Groups <c>git grep -o &lt;tag&gt;</c> output (<c>tag:path:match</c>) by path.</summary>
-    public static Dictionary<string, IReadOnlySet<string>> ParseGitGrep(string output, string tag)
+    /// <summary>
+    /// Groups <c>git grep -o &lt;tag&gt;</c> output (<c>tag:folder/path:match</c>) by path. <paramref name="prefix"/> is
+    /// the <c>tag:folder/</c> part, dropped so paths are relative to the branch folder.
+    /// </summary>
+    public static Dictionary<string, IReadOnlySet<string>> ParseGitGrep(string output, string prefix)
     {
         var byPath = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var prefix = tag + ":";
         foreach (var raw in output.Replace("\r", "").Split('\n'))
         {
             if (!raw.StartsWith(prefix, StringComparison.Ordinal)) continue;

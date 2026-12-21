@@ -9,14 +9,14 @@ public sealed class ContentChangesTests
     public void ParsesAddedModifiedRemovedAndRenamedTypes()
     {
         const string output =
-            "A\tmain/sts2/MegaCrit.Sts2.Core.Models.Relics/WhittlingKnife.cs\n" +
-            "M\tmain/sts2/MegaCrit.Sts2.Core.Models.Relics/Anchor.cs\n" +
-            "D\tmain/sts2/MegaCrit.Sts2.Core.Models.Relics/OldThing.cs\n" +
-            "R087\tmain/sts2/MegaCrit.Sts2.Core.Models.Cards/Foo.cs\tmain/sts2/MegaCrit.Sts2.Core.Models.Cards/Bar.cs\n" +
-            "M\tmain/release_info.json\n" +
+            "A\tsts2/MegaCrit.Sts2.Core.Models.Relics/WhittlingKnife.cs\n" +
+            "M\tsts2/MegaCrit.Sts2.Core.Models.Relics/Anchor.cs\n" +
+            "D\tsts2/MegaCrit.Sts2.Core.Models.Relics/OldThing.cs\n" +
+            "R087\tsts2/MegaCrit.Sts2.Core.Models.Cards/Foo.cs\tsts2/MegaCrit.Sts2.Core.Models.Cards/Bar.cs\n" +
+            "M\trelease_info.json\n" +
             "A\tbeta/sts2/MegaCrit.Sts2.Core.Models.Relics/Other.cs\n";
 
-        var changes = ContentChanges.ParseNameStatus(output, "main");
+        var changes = ContentChanges.ParseNameStatus(output);
 
         Assert.Contains(changes, c => c is { TypeName: "WhittlingKnife", Kind: ChangeKind.Added, Namespace: "MegaCrit.Sts2.Core.Models.Relics", Assembly: "sts2" });
         Assert.Contains(changes, c => c is { TypeName: "Anchor", Kind: ChangeKind.Modified });
@@ -30,7 +30,7 @@ public sealed class ContentChangesTests
     [Fact]
     public void GenericFileNamesDropTheArity()
     {
-        var changes = ContentChanges.ParseNameStatus("A\tmain/sts2/MegaCrit.Sts2.Core.Localization.DynamicVars/PowerVar`1.cs", "main");
+        var changes = ContentChanges.ParseNameStatus("A\tsts2/MegaCrit.Sts2.Core.Localization.DynamicVars/PowerVar`1.cs");
         Assert.Equal("PowerVar", Assert.Single(changes).TypeName);
     }
 
@@ -39,10 +39,10 @@ public sealed class ContentChangesTests
     {
         var index = VanillaTypeIndex.FromPaths(
         [
-            "main/sts2/MegaCrit.Sts2.Core.Models.Relics/Anchor.cs",
-            "main/sts2/MegaCrit.Sts2.Core.Models.Cards/Anchor.cs",
-            "main/baselib/BaseLib.Config/ModConfig.cs",
-        ], "main");
+            "sts2/MegaCrit.Sts2.Core.Models.Relics/Anchor.cs",
+            "sts2/MegaCrit.Sts2.Core.Models.Cards/Anchor.cs",
+            "baselib/BaseLib.Config/ModConfig.cs",
+        ]);
 
         Assert.Equal("MegaCrit.Sts2.Core.Models.Relics", index.Resolve("Anchor", ["MegaCrit.Sts2.Core.Models.Relics"])!.Namespace);
         Assert.Null(index.Resolve("Anchor", ["System"]));

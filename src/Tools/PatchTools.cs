@@ -12,7 +12,7 @@ public sealed record IssueFilingInfo(bool Available, string? Repo, string Hint);
 public sealed record PatchImpactResult(ModImpact Impact, IssueFilingInfo IssueFiling, ReferenceStatus ReferenceStatus, string Reminder);
 
 /// <summary>One mod's line in the watch status.</summary>
-public sealed record ModStatusLine(string ModId, string? FromTag, string ToTag, int Findings, string? GitHubRepo, string? Note);
+public sealed record ModStatusLine(string ModId, string Branch, string? FromTag, string ToTag, int Findings, string? GitHubRepo, string? Note);
 
 public sealed record PatchWatchStatusResult(string ConfigPath, PatchWatchConfig Config, string? ConfigProblem, WatchRunState? LastRun,
     DateTimeOffset? ReportGeneratedAt, ModStatusLine[] Mods, ReferenceStatus ReferenceStatus);
@@ -31,7 +31,7 @@ public static class PatchTools
         "List what a game update changed that matters to one mod: referenced types removed or changed, harmony targets " +
         "changed, new types in a namespace the mod enumerates (e.g. a new relic when the mod keeps a list of relics), and " +
         "patch notes naming referenced types. Compares the decompiled tag of the mod's min_game_version (the version it " +
-        "was last ported to) with the newest decompiled tag unless fromTag/toTag are given. Call it at the start of any " +
+        "was last ported to, live or beta) with the newest decompiled version unless branch or tags are given. Call it at the start of any " +
         "port to a new game version. When the result says issue filing is available, offer the user patch_file_issues.")]
     public static async Task<PatchImpactResult> PatchImpact(
         Workspace ws,
@@ -39,12 +39,11 @@ public static class PatchTools
         [Description("Older tag, e.g. 'main-v0.113.0'; default is the tag of the manifest's min_game_version")] string? fromTag = null,
         [Description("Newer tag; default is the newest tag of the branch")] string? toTag = null,
         [Description("Read the game's Steam announcements and attach mentions")] bool includePatchNotes = true,
-        [Description("Decompiled branch; default 'main'")] string? branch = null,
+        [Description("Target branch: 'main' is live, 'public-beta' the beta; default is the branch with the newest version")] string? branch = null,
         CancellationToken ct = default)
     {
         ws.AssertDecompiledHasNoRemote();
         var config = PatchWatchConfig.Load(ws, out _);
-        var name = ReferenceStatusProvider.Normalize(branch);
         IReadOnlyList<PatchNote>? notes = null;
         if (includePatchNotes)
         {
@@ -54,7 +53,7 @@ public static class PatchTools
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { notes = []; }
         }
 
-        var impact = await PatchImpactService.AnalyzeModAsync(ws, repoPath, new ImpactRequest(name, fromTag, toTag, notes, config.SiblingThreshold), ct);
+        var impact = await PatchImpactService.AnalyzeModAsync(ws, repoPath, new ImpactRequest(branch, fromTag, toTag, notes, config.SiblingThreshold), ct);
 
         var relevant = config.Relevant(impact).Length;
         var filing = impact.GitHubRepo is null
@@ -63,13 +62,13 @@ public static class PatchTools
                 ? new IssueFilingInfo(false, impact.GitHubRepo, $"No findings at or above {config.MinSeverity}; pass findingIds to file a lower one.")
                 : new IssueFilingInfo(true, impact.GitHubRepo,
                     $"Offer to file the {relevant} finding(s) at or above {config.MinSeverity} as issues in {impact.GitHubRepo}: patch_file_issues previews them, confirmCreate=true files them after the user agrees.");
-        return new PatchImpactResult(impact, filing, ReferenceStatusProvider.Compute(ws, GamePaths.DetectBranches(ws), name), Workspace.CopyrightReminder);
+        return new PatchImpactResult(impact, filing, ReferenceStatusProvider.Compute(ws, GamePaths.DetectBranches(ws), impact.Branch), Workspace.CopyrightReminder);
     }
 
     [McpServerTool(Name = "patch_watch_status"), Description(
         "Show the patch watcher's config, its last run (reference status, re-decompile, issues auto-filed, warnings) and " +
         "the newest report's per-mod finding counts. runNow=true runs a pass immediately (re-decompiles when the game is " +
-        "newer than the reference, which takes minutes) instead of waiting for the background interval.")]
+        "newer than the reference, which takes minutes per branch) instead of waiting for the background interval.")]
     public static async Task<PatchWatchStatusResult> PatchWatchStatus(
         Workspace ws,
         [Description("Run a watch pass now")] bool runNow = false,
@@ -78,7 +77,7 @@ public static class PatchTools
         var config = PatchWatchConfig.Load(ws, out var problem);
         var state = runNow ? await PatchWatchRunner.RunOnceAsync(ws, config, null, ct) : PatchWatchRunner.ReadState(ws);
         var report = PatchWatchRunner.ReadReport(ws);
-        var mods = report?.Mods.Select(m => new ModStatusLine(m.ModId, m.FromTag, m.ToTag, m.Findings.Length, m.GitHubRepo, m.Note)).ToArray() ?? [];
+        var mods = report?.Mods.Select(m => new ModStatusLine(m.ModId, m.Branch, m.FromTag, m.ToTag, m.Findings.Length, m.GitHubRepo, m.Note)).ToArray() ?? [];
         return new PatchWatchStatusResult(PatchWatchPaths.ConfigPath(ws), config, problem, state, report?.GeneratedAt, mods,
             ReferenceStatusProvider.Compute(ws, GamePaths.DetectBranches(ws)));
     }
@@ -95,15 +94,16 @@ public static class PatchTools
         [Description("Create the issues; false previews them")] bool confirmCreate = false,
         [Description("Older tag, as passed to patch_impact")] string? fromTag = null,
         [Description("Newer tag, as passed to patch_impact")] string? toTag = null,
+        [Description("Target branch, as passed to patch_impact")] string? branch = null,
         CancellationToken ct = default)
     {
         var config = PatchWatchConfig.Load(ws, out _);
-        var impact = await PatchImpactService.AnalyzeModAsync(ws, repoPath, new ImpactRequest(FromTag: fromTag, ToTag: toTag, SiblingThreshold: config.SiblingThreshold), ct);
+        var impact = await PatchImpactService.AnalyzeModAsync(ws, repoPath, new ImpactRequest(branch, fromTag, toTag, SiblingThreshold: config.SiblingThreshold), ct);
         var selected = findingIds is { Length: > 0 }
             ? impact.Findings.Where(f => findingIds.Contains(f.Id)).ToList()
             : config.Relevant(impact).ToList();
         if (findingIds is { Length: > 0 } && selected.Count != findingIds.Length)
-            throw new McpException($"Unknown finding id(s): {string.Join(", ", findingIds.Except(selected.Select(f => f.Id)))}. Ids change with the target tag; re-run patch_impact.");
+            throw new McpException($"Unknown finding id(s): {string.Join(", ", findingIds.Except(selected.Select(f => f.Id)))}. Ids change with the target version; re-run patch_impact.");
         if (selected.Count == 0)
             return new FileIssuesResult(impact.ModId, impact.GitHubRepo, false, [], "No findings to file.");
 

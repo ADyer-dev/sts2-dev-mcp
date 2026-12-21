@@ -5,11 +5,12 @@ namespace Sts2DevMcp.Services.PatchWatch;
 
 /// <summary>
 /// Options for one mod's impact analysis. Tags default to the tag of the mod's <c>min_game_version</c> (the version it
-/// was last ported to) and the newest decompiled tag of <c>Branch</c>. <c>Notes</c> may hold every recent announcement;
+/// was last ported to, on any branch) and the newest decompiled tag of <c>Branch</c>. Without a branch the target is the
+/// branch of <c>ToTag</c>, else the one with the newest version. <c>Notes</c> may hold every recent announcement;
 /// only those published since the baseline tag are matched.
 /// </summary>
 public sealed record ImpactRequest(
-    string Branch = ReferenceStatusProvider.MainBranch,
+    string? Branch = null,
     string? FromTag = null,
     string? ToTag = null,
     IReadOnlyList<PatchNote>? Notes = null,
@@ -59,8 +60,9 @@ public static class PatchImpactService
         var min = manifest.TryGetProperty("min_game_version", out var mv) && mv.ValueKind == JsonValueKind.String ? mv.GetString() : null;
         var remote = await RemoteAsync(repo.Root, ct);
 
-        var branch = ReferenceStatusProvider.Normalize(req.Branch);
         var tags = await ListTagsAsync(ws, ct);
+        var branch = ReferenceStatusProvider.Normalize(req.Branch
+            ?? (req.ToTag is null ? VersionTags.NewestBranch(tags) : VersionTags.BranchOf(req.ToTag)));
         var toTag = req.ToTag ?? VersionTags.NewestTag(tags, branch)
             ?? throw new McpException($"No decompiled tags for branch '{branch}'; run ref_refresh_decompiled first.");
         var fromTag = req.FromTag ?? (min is null ? null : VersionTags.BaselineTag(tags, branch, min));
@@ -73,12 +75,15 @@ public static class PatchImpactService
                 ? $"{repo.ModId}.json has no min_game_version; pass fromTag to choose the version the mod was last ported to."
                 : $"No decompiled tag at or before min_game_version {min}; pass fromTag.");
         if (VersionTags.Parse(fromTag) >= VersionTags.Parse(toTag))
-            return Empty($"{repo.ModId} targets {VersionTags.VersionOf(fromTag)}, the newest decompiled version of '{branch}'; nothing to port.");
+            return Empty($"{repo.ModId} is ported to {VersionTags.VersionOf(fromTag)} and '{branch}' is at {VersionTags.VersionOf(toTag)}; nothing to port.");
 
-        var scope = branch + "/";
-        var changes = ContentChanges.ParseNameStatus(await Git(ws, ct, "diff", "--name-status", "-M", fromTag, toTag, "--", scope), branch);
-        var lines = ParseNumstat(await Git(ws, ct, "diff", "--numstat", "-w", fromTag, toTag, "--", scope));
-        var index = VanillaTypeIndex.FromPaths((await Git(ws, ct, "ls-tree", "-r", "--name-only", toTag, "--", scope)).Split('\n'), branch);
+        // tag:folder trees, so versions stored in different branch folders compare by content
+        var toFolder = await FolderAtAsync(ws, toTag, ct);
+        var fromTree = $"{fromTag}:{await FolderAtAsync(ws, fromTag, ct)}";
+        var toTree = $"{toTag}:{toFolder}";
+        var changes = ContentChanges.ParseNameStatus(await Git(ws, ct, "diff", "--name-status", "--no-renames", fromTree, toTree));
+        var lines = ParseNumstat(await Git(ws, ct, "diff", "--numstat", "--no-renames", "-w", fromTree, toTree));
+        var index = VanillaTypeIndex.FromPaths((await Git(ws, ct, "ls-tree", "-r", "--name-only", toTree)).Split('\n'));
         foreach (var removed in changes.Where(c => c.Kind == ChangeKind.Removed))
             index.Add(new VanillaType(removed.Assembly, removed.Namespace, removed.TypeName, removed.Path));
 
@@ -87,12 +92,12 @@ public static class PatchImpactService
         var commandPaths = files.SelectMany(f => f.Types).Select(t => t.Path)
             .Concat(changes.Where(c => c.Kind == ChangeKind.Added && referencedNamespaces.Contains(c.Namespace)).Select(c => c.Path))
             .Distinct(StringComparer.Ordinal).ToList();
-        var commands = await CommandsAsync(ws, toTag, commandPaths, ct);
+        var commands = await CommandsAsync(ws, toTag, toFolder, commandPaths, ct);
 
         var modified = changes.Where(c => c.Kind == ChangeKind.Modified).Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
         var diffs = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var path in files.SelectMany(f => f.HarmonyTargets).Select(h => h.Type.Path).Distinct().Where(modified.Contains))
-            diffs[path] = await Git(ws, ct, "diff", "-w", fromTag, toTag, "--", path);
+            diffs[path] = await Git(ws, ct, "diff", "-w", fromTree, toTree, "--", path);
 
         var notes = req.Notes is { Count: > 0 } ? await NotesSinceAsync(ws, fromTag, req.Notes, ct) : [];
         var input = new AnalysisInput(repo.ModId, fromTag, toTag, changes, files, commands, notes, lines,
@@ -102,25 +107,50 @@ public static class PatchImpactService
             findings.Count == 0 ? $"Nothing {repo.ModId} references changed between {fromTag} and {toTag}." : null);
     }
 
-    /// <summary>Analyzes every known mod repo against the newest tag of <paramref name="branch"/>; a failing repo becomes a note, not an exception.</summary>
+    /// <summary>
+    /// The folder that holds a tag's code. Usually the tag's branch name, but a tag renamed after the fact keeps the
+    /// folder it was committed with, so the folder is the one whose release_info.json carries the tag's version.
+    /// </summary>
+    private static async Task<string> FolderAtAsync(Workspace ws, string tag, CancellationToken ct)
+    {
+        var branch = VersionTags.BranchOf(tag);
+        var folders = (await Git(ws, ct, "ls-tree", "-d", "--name-only", tag)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var folder in folders.OrderByDescending(f => f.Equals(branch, StringComparison.OrdinalIgnoreCase)))
+        {
+            var info = await ProcessRunner.RunAsync("git", ["-C", ws.DecompiledDir, "show", $"{tag}:{folder}/release_info.json"], null, 30, ct);
+            if (!info.Succeeded) continue;
+            using var doc = JsonDocument.Parse(info.StdOut.TrimStart('\uFEFF'));
+            if (doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String &&
+                VersionTags.Parse(v.GetString()!) is { } version && version == VersionTags.Parse(tag)) return folder;
+        }
+        throw new McpException($"Tag '{tag}' has no folder with that game version; run ref_refresh_decompiled with force=true for its branch.");
+    }
+
+    /// <summary>
+    /// Analyzes every known mod repo against the newest tag of each branch. A branch with no tag becomes a warning, a
+    /// failing repo a note. A branch at the same version as an earlier one is skipped, since its findings would repeat.
+    /// </summary>
     public static async Task<PatchReport> BuildReportAsync(Workspace ws, PatchWatchConfig config, IReadOnlyList<PatchNote> notes,
-        IEnumerable<string> warnings, string branch, string? installedVersion, CancellationToken ct)
+        IEnumerable<string> warnings, IReadOnlyList<string> branches, CancellationToken ct)
     {
         var tags = await ListTagsAsync(ws, ct);
-        var toTag = VersionTags.NewestTag(tags, branch) ?? "";
+        var problems = warnings.ToList();
+        problems.AddRange(branches.Where(b => VersionTags.NewestTag(tags, b) is null).Select(b => $"branch '{b}' has no decompiled version yet"));
+        var targets = branches.Select(b => VersionTags.NewestTag(tags, b)).OfType<string>().DistinctBy(VersionTags.VersionOf).ToList();
         var mods = new List<ModImpact>();
+        foreach (var toTag in targets)
         foreach (var repo in DiscoverModRepos(ws, config))
         {
             try
             {
-                mods.Add(await AnalyzeModAsync(ws, repo, new ImpactRequest(branch, Notes: notes, SiblingThreshold: config.SiblingThreshold), ct));
+                mods.Add(await AnalyzeModAsync(ws, repo, new ImpactRequest(ToTag: toTag, Notes: notes, SiblingThreshold: config.SiblingThreshold), ct));
             }
             catch (Exception ex) when (ex is McpException or IOException or JsonException or InvalidOperationException)
             {
                 mods.Add(new ModImpact(Path.GetFileName(repo), repo, null, null, toTag, null, [], "analysis failed: " + ex.Message));
             }
         }
-        return new PatchReport(DateTimeOffset.Now, branch, toTag, installedVersion, warnings.ToArray(),
+        return new PatchReport(DateTimeOffset.Now, targets.Select(VersionTags.BranchOf).ToArray(), problems.ToArray(),
             notes.Select(n => new PatchNoteSummary(n.Title, n.Url, n.Date)).ToArray(), mods.ToArray());
     }
 
@@ -140,17 +170,17 @@ public static class PatchImpactService
         return r.Succeeded ? IssueComposer.ParseRemote(r.StdOut) : null;
     }
 
-    private static async Task<Dictionary<string, IReadOnlySet<string>>> CommandsAsync(Workspace ws, string tag, List<string> paths, CancellationToken ct)
+    private static async Task<Dictionary<string, IReadOnlySet<string>>> CommandsAsync(Workspace ws, string tag, string folder, List<string> paths, CancellationToken ct)
     {
         var all = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
         for (var i = 0; i < paths.Count; i += GrepChunk)
         {
             var args = new List<string> { "-C", ws.DecompiledDir, "grep", "-o", "-E", CommandCalls.GrepPattern, tag, "--" };
-            args.AddRange(paths.Skip(i).Take(GrepChunk));
+            args.AddRange(paths.Skip(i).Take(GrepChunk).Select(p => $"{folder}/{p}"));
             var r = await ProcessRunner.RunAsync("git", args, null, 120, ct);
             // exit 1 is "no match", not a failure
             if (r.ExitCode > 1 || r.TimedOut) throw new McpException($"git grep failed: {r.StdErr.Trim()}");
-            foreach (var (k, v) in CommandCalls.ParseGitGrep(r.StdOut, tag)) all[k] = v;
+            foreach (var (k, v) in CommandCalls.ParseGitGrep(r.StdOut, $"{tag}:{folder}/")) all[k] = v;
         }
         return all;
     }

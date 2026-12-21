@@ -7,7 +7,9 @@
 //   - cwd inside a mod repo of the report (worktrees included): that mod's findings at or above minSeverity
 //   - cwd at the workspace root: a one-line summary per mod with such findings
 //   - anywhere else, or no relevant findings: prints nothing (exit 0)
-//   - announces each report once per session and mod (state in .cache/patch-watch/announced.json)
+//   - names the game branch (live or beta) of every finding
+//   - speaks again in a session only when a finding is new, not when the report is rewritten
+//     (state in .cache/patch-watch/announced.json)
 //   - output: { hookSpecificOutput: { hookEventName, additionalContext } }
 //
 // requirements:
@@ -54,42 +56,46 @@ function line(f) {
   return `- [${f.severity}] ${where}${text}`;
 }
 
+/** "public-beta v0.113.0", with live named as live. */
+function target(m) {
+  return `${!m.branch || m.branch === 'main' ? 'live' : m.branch} ${version(m.toTag)}`;
+}
+
 /**
- * builds the alert for cwd, or null when nothing relevant applies.
- * returns { text, keys } where keys identify what was announced (mod id + report time).
+ * builds the alert for cwd, or null when nothing relevant applies. a mod has one report entry per game branch.
+ * returns { text, keys } where keys identify the findings announced (mod id + finding id).
  */
 function buildAlert(report, cwd, minSeverity, workspaceRoot) {
   if (!report || !Array.isArray(report.mods)) return null;
   const here = norm(cwd);
-  const relevant = (m) => (m.findings || []).filter((f) => atLeast(f.severity, minSeverity));
-  const stamp = String(report.generatedAt || '');
+  const affected = report.mods
+    .map((m) => ({ m, findings: (m.findings || []).filter((f) => atLeast(f.severity, minSeverity)) }))
+    .filter((x) => x.findings.length > 0);
+  const keysOf = (entries) => entries.flatMap((x) => x.findings.map((f) => `${x.m.modId}@${f.id}`));
 
-  const mod = report.mods.find((m) => m.repoPath && (here === norm(m.repoPath) || here.startsWith(norm(m.repoPath) + '/')));
-  if (mod) {
-    const findings = relevant(mod);
-    if (findings.length === 0) return null;
-    findings.sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0));
-    const lines = [
-      `sts2-dev-mcp patch watch: the game update ${version(mod.fromTag)} -> ${version(mod.toTag)} affects ${mod.modId} ` +
-        `(${findings.length} finding(s) at or above ${minSeverity}). Tell the developer about these before other work:`,
-      ...findings.slice(0, MAX_LINES).map(line),
-    ];
-    if (findings.length > MAX_LINES) lines.push(`- and ${findings.length - MAX_LINES} more`);
-    lines.push(`Details: patch_impact repoPath="${mod.repoPath}".`);
-    if (mod.gitHubRepo)
-      lines.push(`Offer to file them as issues in ${mod.gitHubRepo}: patch_file_issues previews, confirmCreate=true files after the developer agrees.`);
-    return { text: lines.join('\n'), keys: [`${mod.modId}@${stamp}`] };
+  const mine = affected.filter(({ m }) => m.repoPath && (here === norm(m.repoPath) || here.startsWith(norm(m.repoPath) + '/')));
+  if (mine.length > 0) {
+    const { modId, repoPath, gitHubRepo } = mine[0].m;
+    const lines = [`sts2-dev-mcp patch watch: game updates affect ${modId}. Tell the developer about these before other work:`];
+    for (const { m, findings } of mine) {
+      const sorted = [...findings].sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0));
+      lines.push(`${target(m)}, compared with ${version(m.fromTag)}: ${findings.length} finding(s) at or above ${minSeverity}`);
+      lines.push(...sorted.slice(0, MAX_LINES).map(line));
+      if (findings.length > MAX_LINES) lines.push(`- and ${findings.length - MAX_LINES} more`);
+    }
+    lines.push(`Details: patch_impact repoPath="${repoPath}" (branch picks the game branch).`);
+    if (gitHubRepo)
+      lines.push(`Offer to file them as issues in ${gitHubRepo}: patch_file_issues previews, confirmCreate=true files after the developer agrees.`);
+    return { text: lines.join('\n'), keys: keysOf(mine) };
   }
 
-  if (workspaceRoot && here === norm(workspaceRoot)) {
-    const affected = report.mods.map((m) => ({ m, n: relevant(m).length })).filter((x) => x.n > 0);
-    if (affected.length === 0) return null;
+  if (workspaceRoot && here === norm(workspaceRoot) && affected.length > 0) {
     const lines = [
-      `sts2-dev-mcp patch watch: the newest game version (${version(report.toTag)}) affects ${affected.length} mod(s). Tell the developer:`,
-      ...affected.map((x) => `- ${x.m.modId}: ${x.n} finding(s) since ${version(x.m.fromTag)}`),
+      'sts2-dev-mcp patch watch: game updates affect these mods. Tell the developer:',
+      ...affected.map((x) => `- ${x.m.modId} on ${target(x.m)}: ${x.findings.length} finding(s) since ${version(x.m.fromTag)}`),
       'Run patch_impact on a mod for details.',
     ];
-    return { text: lines.join('\n'), keys: affected.map((x) => `${x.m.modId}@${stamp}`) };
+    return { text: lines.join('\n'), keys: keysOf(affected) };
   }
   return null;
 }

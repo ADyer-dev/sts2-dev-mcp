@@ -13,16 +13,20 @@ const root = path.join(os.tmpdir(), 'sts2mods-fixture');
 const qol = path.join(root, 'sts2-spire-qol');
 const report = {
   generatedAt: '2026-12-18T10:00:00+00:00',
-  toTag: 'main-v0.113.0',
+  branches: ['main', 'public-beta'],
   mods: [
     {
-      modId: 'SpireQol', repoPath: qol, fromTag: 'main-v0.111.0', toTag: 'main-v0.113.0', gitHubRepo: 'ADyer-dev/sts2-spire-qol',
+      modId: 'SpireQol', repoPath: qol, branch: 'public-beta', fromTag: 'main-v0.111.0', toTag: 'public-beta-v0.113.0', gitHubRepo: 'ADyer-dev/sts2-spire-qol',
       findings: [
-        { severity: 'low', file: '', summary: '111 types changed' },
-        { severity: 'medium', file: 'src/Features/StatTracking/TrackedRelics.cs', summary: '17 new Relics: WhittlingKnife' },
+        { id: 'aaa', severity: 'low', file: '', summary: '111 types changed' },
+        { id: 'bbb', severity: 'medium', file: 'src/Features/StatTracking/TrackedRelics.cs', summary: '17 new Relics: WhittlingKnife' },
       ],
     },
-    { modId: 'DrawTheSpire', repoPath: path.join(root, 'sts2-draw-the-spire'), fromTag: 'main-v0.113.0', toTag: 'main-v0.113.0', findings: [] },
+    {
+      modId: 'SpireQol', repoPath: qol, branch: 'main', fromTag: 'main-v0.111.0', toTag: 'main-v0.111.1', gitHubRepo: 'ADyer-dev/sts2-spire-qol',
+      findings: [{ id: 'ccc', severity: 'high', file: 'src/P.cs', summary: 'patched method changed' }],
+    },
+    { modId: 'DrawTheSpire', repoPath: path.join(root, 'sts2-draw-the-spire'), branch: 'public-beta', fromTag: 'public-beta-v0.113.0', toTag: 'public-beta-v0.113.0', findings: [] },
   ],
 };
 
@@ -37,6 +41,9 @@ test('inside a mod repo or its worktree: that mod, relevant findings only, issue
     assert.match(alert.text, /WhittlingKnife/);
     assert.doesNotMatch(alert.text, /111 types changed/);
     assert.match(alert.text, /patch_file_issues/);
+    // each branch the mod is affected on is named, live as live
+    assert.match(alert.text, /public-beta v0\.113\.0/);
+    assert.match(alert.text, /live v0\.111\.1/);
   }
 });
 
@@ -47,11 +54,12 @@ test('a mod with no relevant findings and unrelated folders stay silent', () => 
 
 test('workspace root summarizes affected mods', () => {
   const alert = buildAlert(report, root, 'medium', root);
-  assert.match(alert.text, /SpireQol: 1 finding/);
+  assert.match(alert.text, /SpireQol on public-beta v0\.113\.0: 1 finding/);
+  assert.match(alert.text, /SpireQol on live v0\.111\.1: 1 finding/);
   assert.doesNotMatch(alert.text, /DrawTheSpire/);
 });
 
-test('end to end: announces once per session', () => {
+test('end to end: announces each finding once per session', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'patch-alert-'));
   fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report));
   const env = { ...process.env, STS2_PATCH_WATCH_DIR: dir, STS2_PATCH_WATCH_CONFIG: path.join(dir, 'missing.json') };
@@ -62,6 +70,13 @@ test('end to end: announces once per session', () => {
   assert.strictEqual(first.status, 0);
   assert.strictEqual(JSON.parse(first.stdout).hookSpecificOutput.hookEventName, 'SessionStart');
   assert.strictEqual(run().stdout, '');
+  // the watcher rewrites the report every pass; the same findings are not news
+  fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify({ ...report, generatedAt: '2026-12-18T10:30:00+00:00' }));
+  assert.strictEqual(run().stdout, '');
+  const added = structuredClone(report);
+  added.mods[0].findings.push({ id: 'ddd', severity: 'high', file: 'src/New.cs', summary: 'removed type' });
+  fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(added));
+  assert.match(run().stdout, /removed type/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

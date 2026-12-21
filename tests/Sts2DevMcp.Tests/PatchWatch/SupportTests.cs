@@ -1,3 +1,4 @@
+using Sts2DevMcp.Services;
 using Sts2DevMcp.Services.PatchWatch;
 
 namespace Sts2DevMcp.Tests.PatchWatch;
@@ -15,6 +16,38 @@ public sealed class SupportTests
     public void BaselineIsTheExactOrNewestOlderTag(string min, string? expected) =>
         Assert.Equal(expected, VersionTags.BaselineTag(Tags, "main", min));
 
+    private static readonly string[] MixedTags = ["main-v0.111.0", "main-v0.111.1", "public-beta-v0.113.0", "public-beta-v0.115.0"];
+
+    [Theory]
+    [InlineData("public-beta", "0.111.0", "main-v0.111.0")]
+    [InlineData("public-beta", "0.114.0", "public-beta-v0.113.0")]
+    [InlineData("main", "0.113.0", "public-beta-v0.113.0")]
+    public void BaselineCanComeFromAnotherBranch(string branch, string min, string expected) =>
+        Assert.Equal(expected, VersionTags.BaselineTag(MixedTags, branch, min));
+
+    [Fact]
+    public void BaselinePrefersTheTargetBranchForTheSameVersion() =>
+        Assert.Equal("public-beta-v0.115.0", VersionTags.BaselineTag(["public-beta-v0.115.0", "main-v0.115.0"], "public-beta", "0.115.0"));
+
+    [Fact]
+    public void BranchesAreReadFromTags()
+    {
+        Assert.Equal("public-beta", VersionTags.BranchOf("public-beta-v0.115.0"));
+        Assert.Equal("public-beta", VersionTags.NewestBranch(MixedTags));
+        Assert.Equal("main", VersionTags.NewestBranch(["public-beta-v0.115.0", "main-v0.115.0"]));
+        Assert.Null(VersionTags.NewestBranch([]));
+    }
+
+    [Theory]
+    [InlineData("stale", "v0.115.0", "v0.114.0", true)]
+    [InlineData("stale", "v0.111.1", "v0.115.0", false)]
+    [InlineData("stale", "v0.115.0", "v0.115.0", false)]
+    [InlineData("missing", "v0.115.0", null, true)]
+    [InlineData("current", "v0.115.0", "v0.115.0", false)]
+    public void DecompilesOnlyWhenTheInstallIsNewer(string status, string installed, string? decompiled, bool expected) =>
+        Assert.Equal(expected, PatchWatchRunner.ShouldRefresh(
+            new ReferenceStatus(status, "main", "C:/game", installed, null, decompiled, null, null, "")));
+
     [Fact]
     public void NewestTagIsByVersionNotListOrder() => Assert.Equal("main-v0.115.0", VersionTags.NewestTag(Tags, "main"));
 
@@ -29,9 +62,9 @@ public sealed class SupportTests
     public void GitGrepOutputGroupsByPath()
     {
         const string output = "main-v0.113.0:main/sts2/A/X.cs:PowerCmd.Apply\nmain-v0.113.0:main/sts2/A/X.cs:CreatureCmd.Heal\nmain-v0.113.0:main/sts2/A/Y.cs:PowerCmd.Apply\n";
-        var byPath = CommandCalls.ParseGitGrep(output, "main-v0.113.0");
-        Assert.Equal(2, byPath["main/sts2/A/X.cs"].Count);
-        Assert.Single(byPath["main/sts2/A/Y.cs"]);
+        var byPath = CommandCalls.ParseGitGrep(output, "main-v0.113.0:main/");
+        Assert.Equal(2, byPath["sts2/A/X.cs"].Count);
+        Assert.Single(byPath["sts2/A/Y.cs"]);
     }
 
     [Theory]
@@ -100,11 +133,11 @@ public sealed class SupportTests
         var finding = new Finding("abc123def456", FindingKinds.NewInEnumeratedNamespace, "medium", "src/TrackedRelics.cs",
             "MegaCrit.Sts2.Core.Models.Relics", "2 new types", "Add them", [],
             [new NewTypeEvidence("WhittlingKnife", "p", ["PowerCmd.Apply"], ["ReptileTrinket"])], [], []);
-        var impact = new ModImpact("SpireQol", "C:/r", "0.111.0", "main-v0.111.0", "main-v0.113.0", "ADyer-dev/sts2-spire-qol", [finding], null);
+        var impact = new ModImpact("SpireQol", "C:/r", "0.111.0", "main-v0.111.0", "public-beta-v0.113.0", "ADyer-dev/sts2-spire-qol", [finding], null);
 
         var (title, body) = IssueComposer.Compose(impact, finding);
 
-        Assert.Contains("0.113.0", title);
+        Assert.Contains("v0.113.0 (public-beta)", title);
         Assert.Contains(IssueComposer.Marker("abc123def456"), body);
         Assert.Contains("- WhittlingKnife", body);
         Assert.DoesNotContain("**", body);

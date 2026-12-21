@@ -46,6 +46,9 @@ public sealed class Workspace
 
     private Workspace(string root) => Root = root;
 
+    /// <summary>A workspace at a known folder, without discovery; tests use it with a temporary one.</summary>
+    public static Workspace At(string root) => new(Path.GetFullPath(root));
+
     /// <summary>
     /// Finds the workspace root. Order: <c>STS2MODS_ROOT</c>, then the first ancestor of the executable or the
     /// current directory that contains both <c>decompiled</c> and <c>sts2-mod-boilerplate</c>.

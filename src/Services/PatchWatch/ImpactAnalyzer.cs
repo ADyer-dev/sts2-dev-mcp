@@ -79,7 +79,7 @@ public static class ImpactAnalyzer
                 findings.Add(Make(input, FindingKinds.HarmonyTargetChanged, "high", file.RelativePath,
                     hits.Select(h => h.Type).DistinctBy(t => t.Path).ToList(),
                     $"Harmony-patched methods in {file.RelativePath} are on changed lines in {toVersion}: {string.Join(", ", hits.Select(h => $"{h.Type.TypeName}.{h.Method}"))}",
-                    "Re-read the patched methods with ref_get_type and check each patch still matches their signature and behavior.",
+                    $"Re-read the patched methods with ref_get_type (branch '{VersionTags.BranchOf(input.ToTag)}') and check each patch still matches their signature and behavior.",
                     [], [], hits.Select(h => $"{h.Type.TypeName}.{h.Method}").ToArray()));
             var hitPaths = hits.Select(h => h.Type.Path).ToHashSet(StringComparer.Ordinal);
 
@@ -184,7 +184,7 @@ public static class ImpactAnalyzer
         string summary, string suggestion, NewTypeEvidence[] newTypes, PatchNoteMention[] notes, string[] details, string? ns = null)
     {
         ns ??= types.Select(t => t.Namespace).Distinct().Count() == 1 ? types[0].Namespace : "";
-        var id = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes($"{input.ModId}|{kind}|{file}|{ns}|{input.ToTag}")))[..12].ToLowerInvariant();
+        var id = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes($"{input.ModId}|{kind}|{file}|{ns}|{VersionTags.VersionOf(input.ToTag)}")))[..12].ToLowerInvariant();
         return new Finding(id, kind, severity, file, ns, summary, suggestion, types.Select(t => t.TypeName).ToArray(), newTypes,
             notes.DistinctBy(n => n.Snippet).Take(MaxMentionsPerFinding).ToArray(), details);
     }

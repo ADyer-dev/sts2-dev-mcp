@@ -7,10 +7,10 @@ public sealed class ImpactAnalyzerTests
 {
     private const string Relics = "MegaCrit.Sts2.Core.Models.Relics";
 
-    private static VanillaType Relic(string name) => new("sts2", Relics, name, $"main/sts2/{Relics}/{name}.cs");
+    private static VanillaType Relic(string name) => new("sts2", Relics, name, $"sts2/{Relics}/{name}.cs");
 
     private static TypeChange Change(string name, ChangeKind kind, string ns = Relics) =>
-        new("sts2", ns, name, kind, $"main/sts2/{ns}/{name}.cs");
+        new("sts2", ns, name, kind, $"sts2/{ns}/{name}.cs");
 
     private static FileReferences Tracker(params string[] relics) =>
         new("src/TrackedRelics.cs", relics.Select(Relic).ToList(), []);
@@ -97,7 +97,7 @@ public sealed class ImpactAnalyzerTests
     [Fact]
     public void HarmonyTargetIsHighWhenThePatchedMethodAppearsInTheDiff()
     {
-        var combat = new VanillaType("sts2", "MegaCrit.Sts2.Core.Combat", "CombatManager", "main/sts2/MegaCrit.Sts2.Core.Combat/CombatManager.cs");
+        var combat = new VanillaType("sts2", "MegaCrit.Sts2.Core.Combat", "CombatManager", "sts2/MegaCrit.Sts2.Core.Combat/CombatManager.cs");
         var file = new FileReferences("src/P.cs", [combat], [new PatchedMember(combat, "EndTurn")]);
         var change = Change("CombatManager", ChangeKind.Modified, "MegaCrit.Sts2.Core.Combat");
 
@@ -122,12 +122,15 @@ public sealed class ImpactAnalyzerTests
     }
 
     [Fact]
-    public void FindingIdsAreStableAndDependOnTheTargetTag()
+    public void FindingIdsAreStablePerGameVersionWhateverTheBranch()
     {
         var input = Input([Change("WhittlingKnife", ChangeKind.Added)], [Tracker("Anchor", "Lantern", "Pear")]);
         var a = ImpactAnalyzer.Analyze(input).Single().Id;
         var b = ImpactAnalyzer.Analyze(input).Single().Id;
         var c = ImpactAnalyzer.Analyze(input with { ToTag = "main-v0.115.0" }).Single().Id;
+        // a version that moves from beta to live is the same finding, so it is not filed twice
+        var beta = ImpactAnalyzer.Analyze(input with { ToTag = "public-beta-v0.113.0" }).Single().Id;
+        Assert.Equal(a, beta);
         Assert.Equal(a, b);
         Assert.NotEqual(a, c);
     }

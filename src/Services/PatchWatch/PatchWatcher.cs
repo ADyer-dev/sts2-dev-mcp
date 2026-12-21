@@ -5,19 +5,21 @@ using Sts2DevMcp.Tools;
 
 namespace Sts2DevMcp.Services.PatchWatch;
 
+/// <summary>One installed branch as a watch run left it. <c>Refreshed</c> means this run decompiled a new version.</summary>
+public sealed record BranchWatchState(string Branch, string ReferenceStatus, string? InstalledVersion, string? DecompiledVersion, bool Refreshed);
+
 /// <summary>Outcome of one watch run, written to <c>state.json</c> and returned by <c>patch_watch_status</c>.</summary>
 public sealed record WatchRunState(
     DateTimeOffset CheckedAt,
-    string ReferenceStatus,
-    string? InstalledVersion,
-    bool Refreshed,
+    BranchWatchState[] Branches,
     int ModsWithFindings,
     string[] IssuesFiled,
     string[] Warnings,
     string? Skipped);
 
 /// <summary>
-/// One patch watch pass: re-decompile when the installed live game is newer than the reference (when enabled), read
+/// One patch watch pass: for every installed branch (the Steam install and fetched copies), re-decompile when the
+/// install is newer than its reference (when enabled); then read
 /// patch notes, analyze every known mod repo, write the report the alert hook reads, and file issues when
 /// <see cref="PatchWatchConfig.AutoFileIssues"/> is on. Only one server process runs a pass at a time (exclusive lock
 /// file); the others skip theirs, since every open Claude Code session starts its own server.
@@ -25,6 +27,17 @@ public sealed record WatchRunState(
 public static class PatchWatchRunner
 {
     private static readonly HttpClient Http = CreateHttp();
+
+    /// <summary>
+    /// True when the install has a newer version than its reference, or has no reference. An older install (Steam
+    /// switched branches, a rollback) is not a patch, and decompiling it would put old code over new.
+    /// </summary>
+    public static bool ShouldRefresh(ReferenceStatus status) => status.Sts2Path is not null && status.Status switch
+    {
+        "missing" => true,
+        "stale" => VersionTags.Parse(status.InstalledVersion ?? "") > VersionTags.Parse(status.DecompiledVersion ?? ""),
+        _ => false,
+    };
 
     /// <summary>Runs one pass. Never throws for expected failures; they land in <see cref="WatchRunState.Warnings"/>.</summary>
     public static async Task<WatchRunState> RunOnceAsync(Workspace ws, PatchWatchConfig config, ILogger? log, CancellationToken ct)
@@ -34,26 +47,32 @@ public static class PatchWatchRunner
         try { lockFile = new FileStream(PatchWatchPaths.LockPath(ws), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
         catch (IOException)
         {
-            return new WatchRunState(DateTimeOffset.Now, "unknown", null, false, 0, [], [], "another sts2-dev-mcp process is running a check");
+            return new WatchRunState(DateTimeOffset.Now, [], 0, [], [], "another sts2-dev-mcp process is running a check");
         }
 
         await using (lockFile)
         {
             var warnings = new List<string>();
-            var branch = ReferenceStatusProvider.MainBranch;
-            var status = ReferenceStatusProvider.Compute(ws, GamePaths.DetectBranches(ws), branch);
-            var refreshed = false;
-            if (status.Status is "stale" or "missing" && status.Sts2Path is not null)
+            var installs = GamePaths.DetectBranches(ws);
+            if (installs.Count == 0) warnings.Add("no game install found, so new patches cannot be detected");
+            var branches = new List<BranchWatchState>();
+            foreach (var branch in installs.Select(i => i.Branch))
             {
-                if (config.AutoRefreshDecompiled)
+                var status = ReferenceStatusProvider.Compute(ws, installs, branch);
+                var refreshed = false;
+                if (ShouldRefresh(status) && config.AutoRefreshDecompiled)
                 {
-                    log?.LogInformation("patch watch: installed {Installed} is newer than the reference; decompiling", status.InstalledVersion);
+                    log?.LogInformation("patch watch: {Branch} {Installed} is newer than the reference; decompiling", branch, status.InstalledVersion);
                     var refresh = await RefTools.RefreshDecompiled(ws, false, branch, ct);
                     refreshed = refresh.Succeeded;
-                    if (!refresh.Succeeded) warnings.Add("re-decompile failed: " + Tail(refresh.Output));
+                    if (!refresh.Succeeded) warnings.Add($"re-decompile of '{branch}' failed: " + Tail(refresh.Output));
                     status = refresh.ReferenceStatus;
                 }
-                else warnings.Add($"installed {status.InstalledVersion} is newer than the reference; autoRefreshDecompiled is off, run ref_refresh_decompiled");
+                else if (ShouldRefresh(status))
+                    warnings.Add($"'{branch}' {status.InstalledVersion} is newer than the reference; autoRefreshDecompiled is off, run ref_refresh_decompiled branch='{branch}'");
+                else if (status.Status == "stale")
+                    warnings.Add($"'{branch}' {status.InstalledVersion} differs from the reference {status.DecompiledVersion} but is not newer, so it was not decompiled; ref_refresh_decompiled branch='{branch}' force=true does it");
+                branches.Add(new BranchWatchState(branch, status.Status, status.InstalledVersion, status.DecompiledVersion, refreshed));
             }
 
             IReadOnlyList<PatchNote> notes = [];
@@ -66,7 +85,7 @@ public static class PatchWatchRunner
                 }
             }
 
-            var report = await PatchImpactService.BuildReportAsync(ws, config, notes, warnings, branch, status.InstalledVersion, ct);
+            var report = await PatchImpactService.BuildReportAsync(ws, config, notes, warnings, branches.Select(b => b.Branch).ToList(), ct);
             PatchWatchPaths.WriteAtomic(PatchWatchPaths.ReportPath(ws), JsonSerializer.Serialize(report, PatchWatchPaths.Json));
 
             var filed = new List<string>();
@@ -84,8 +103,9 @@ public static class PatchWatchRunner
                 }
             }
 
-            var state = new WatchRunState(DateTimeOffset.Now, status.Status, status.InstalledVersion, refreshed,
-                report.Mods.Count(m => config.Relevant(m).Length > 0), filed.ToArray(), warnings.ToArray(), null);
+            var state = new WatchRunState(DateTimeOffset.Now, branches.ToArray(),
+                report.Mods.Where(m => config.Relevant(m).Length > 0).DistinctBy(m => m.RepoPath).Count(), filed.ToArray(),
+                report.Warnings.Concat(warnings).Distinct().ToArray(), null);
             PatchWatchPaths.WriteAtomic(PatchWatchPaths.StatePath(ws), JsonSerializer.Serialize(state, PatchWatchPaths.Json));
             return state;
         }
@@ -140,7 +160,8 @@ public sealed class PatchWatcher(Workspace ws, ILogger<PatchWatcher> log) : Back
             try
             {
                 var state = await PatchWatchRunner.RunOnceAsync(ws, config, log, stoppingToken);
-                log.LogInformation("patch watch: {Status}, {Mods} mod(s) with findings{Skipped}", state.ReferenceStatus, state.ModsWithFindings,
+                log.LogInformation("patch watch: {Branches}; {Mods} mod(s) with findings{Skipped}",
+                    string.Join(", ", state.Branches.Select(b => $"{b.Branch} {b.InstalledVersion}")), state.ModsWithFindings,
                     state.Skipped is null ? "" : $" ({state.Skipped})");
             }
             catch (OperationCanceledException) { return; }

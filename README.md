@@ -67,7 +67,7 @@ Before it starts the transport, the server runs a self check. The check needs a 
 | `workshop_check_prerequisites` | pass/fail table for a Workshop upload of one mod repo: committed listing, preview image, item id, ModUploader, Steam login, .NET SDK; writes the stamp the deploy hook reads |
 | `workshop_package` | `dist/<Id>-<version>.zip` and the ModUploader workspace `dist/workshop/<Id>/` built from the committed `workshop/` listing; nothing uploaded |
 | `workshop_deploy` | re-checks, packages, runs `ModUploader upload`; creates or updates the item and records a new id in `workshop/mod_id.txt`. Needs `confirmUpload: true`; `dryRun: true` rehearses |
-| `patch_impact` | what a game update changed that matters to one mod: removed referenced types, harmony-patched methods on changed lines, new types in a namespace the mod lists (a new relic for a relic tracker), changed referenced types, patch note mentions. Defaults to the tag of the manifest's `min_game_version` vs the newest tag |
+| `patch_impact` | what a game update changed that matters to one mod: removed referenced types, harmony-patched methods on changed lines, new types in a namespace the mod lists (a new relic for a relic tracker), changed referenced types, patch note mentions. Defaults to the manifest's `min_game_version` vs the newest decompiled version of any branch; `branch` picks live (`main`) or beta |
 | `patch_watch_status` | watcher config, last run, per-mod finding counts; `runNow: true` runs a pass immediately |
 | `patch_file_issues` | one GitHub issue per finding in the mod's own repo; previews unless `confirmCreate: true`, skips findings already filed |
 
@@ -114,14 +114,14 @@ Adding `mcp__sts2-dev-mcp__workshop_deploy` to `permissions.ask` as well keeps t
 
 Every server process runs a background check 20 seconds after startup and then every 30 minutes; one process at a time does the work (`.cache/patch-watch/watch.lock`). A pass:
 
-1. re-decompiles the live branch when the installed game is newer than the reference (`ref_refresh_decompiled`),
+1. checks every installed branch (the Steam install and copies under `game-branches/`) and re-decompiles one only when its install is newer than its reference (`ref_refresh_decompiled`),
 2. reads the game's Steam announcements (public news API, no key),
-3. analyzes every mod repo in the workspace from the tag of its `min_game_version` (the version it was last ported to) to the newest tag,
+3. analyzes every mod repo in the workspace against the newest version of each branch, starting from its `min_game_version` (the version it was last ported to, live or beta),
 4. writes `.cache/patch-watch/report.json`, and files issues when `autoFileIssues` is on.
 
 A finding exists only when a change touches something the mod references. References are read from the mod's source: types it names through its `using` directives or fully qualified, and its harmony targets. A namespace from which one file references at least 10 types counts as a curated list, so a type added to that namespace is flagged for that file. New types are ranked by the game commands (`PowerCmd.Apply`, `CreatureCmd.GainBlock`) they share with the list's existing entries. Severities: removed types and patched methods on changed lines are high, new types in a list are medium, everything else is one low finding per mod.
 
-`hooks/patch-alert.js` brings the report into the session. Register it for `SessionStart` and `UserPromptSubmit`. It speaks only when the session's folder is a mod repo with findings at or above `minSeverity`, or the workspace root, and it announces each report once per session:
+`hooks/patch-alert.js` brings the report into the session. Register it for `SessionStart` and `UserPromptSubmit`. It speaks only when the session's folder is a mod repo with findings at or above `minSeverity`, or the workspace root, and it names the game branch, and it speaks again in a session only when a finding is new:
 
 ```json
 "hooks": {

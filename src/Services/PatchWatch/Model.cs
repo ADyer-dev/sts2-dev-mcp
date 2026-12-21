@@ -3,10 +3,10 @@ namespace Sts2DevMcp.Services.PatchWatch;
 /// <summary>How a decompiled type changed between two version tags.</summary>
 public enum ChangeKind { Added, Removed, Modified }
 
-/// <summary>One decompiled type file that changed between two tags. <c>Path</c> is relative to the decompiled repo.</summary>
+/// <summary>One decompiled type file that changed between two tags. <c>Path</c> is relative to the branch folder.</summary>
 public sealed record TypeChange(string Assembly, string Namespace, string TypeName, ChangeKind Kind, string Path);
 
-/// <summary>A type in the decompiled reference (game or BaseLib). <c>Path</c> is relative to the decompiled repo.</summary>
+/// <summary>A type in the decompiled reference (game or BaseLib). <c>Path</c> is relative to the branch folder.</summary>
 public sealed record VanillaType(string Assembly, string Namespace, string TypeName, string Path);
 
 /// <summary>A harmony patch target: the patched type and, when the attribute names it, the method.</summary>
@@ -54,7 +54,7 @@ public static class FindingKinds
 /// One relevant change. Per-file kinds (removed, harmony, new-in-enumerated-namespace) name the mod file where the fix
 /// goes; per-mod kinds (referenced-type-changed, patch-notes-mention) have an empty <c>File</c> and list one line per
 /// type with the files using it in <c>Details</c>. <c>Id</c> is stable for the same mod, kind, file, namespace and
-/// target tag, so a finding is filed as an issue at most once per game version. <c>Severity</c> is high, medium or low.
+/// target version, so a finding is filed as an issue at most once per game version, whichever branch ships it. <c>Severity</c> is high, medium or low.
 /// </summary>
 public sealed record Finding(
     string Id,
@@ -83,6 +83,7 @@ public static class Severity
 /// The impact of a game update on one mod: findings between the tag of the mod's <c>min_game_version</c> (or an
 /// explicit tag) and the newest decompiled tag. <c>GitHubRepo</c> is the origin remote as owner/name when it is a
 /// GitHub repo, which is what makes issue filing available. <c>Note</c> explains an empty or partial result.
+/// The two tags may belong to different branches: a mod ported to live is compared with a newer beta directly.
 /// </summary>
 public sealed record ModImpact(
     string ModId,
@@ -92,21 +93,24 @@ public sealed record ModImpact(
     string ToTag,
     string? GitHubRepo,
     Finding[] Findings,
-    string? Note);
+    string? Note)
+{
+    /// <summary>Branch of the target tag: <c>main</c> is live, anything else a beta.</summary>
+    public string Branch => VersionTags.BranchOf(ToTag);
+}
 
 /// <summary>Title, link and date of a patch note used in a report.</summary>
 public sealed record PatchNoteSummary(string Title, string Url, DateTimeOffset Date);
 
 /// <summary>
-/// The patch watcher's output for every known mod repo, written to <c>.cache/patch-watch/report.json</c> and read by
+/// The patch watcher's output for every known mod repo on every watched branch (one <see cref="ModImpact"/> per
+/// mod and branch), written to <c>.cache/patch-watch/report.json</c> and read by
 /// <c>hooks/patch-alert.js</c>. Mods with no findings are kept so the hook can tell "checked, nothing relevant" from
 /// "not checked".
 /// </summary>
 public sealed record PatchReport(
     DateTimeOffset GeneratedAt,
-    string Branch,
-    string ToTag,
-    string? InstalledVersion,
+    string[] Branches,
     string[] Warnings,
     PatchNoteSummary[] PatchNotes,
     ModImpact[] Mods);
