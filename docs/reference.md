@@ -67,6 +67,10 @@ Before it starts the transport, the server runs a self check. The check needs a 
 | `workshop_check_prerequisites` | pass/fail table for a Workshop upload of one mod repo: committed listing, preview image, item id, ModUploader, Steam login, .NET SDK; writes the stamp the deploy hook reads |
 | `workshop_package` | `dist/<Id>-<version>.zip` and the ModUploader workspace `dist/workshop/<Id>/` built from the committed `workshop/` listing; nothing uploaded |
 | `workshop_deploy` | re-checks, packages, runs `ModUploader upload`; creates or updates the item and records a new id in `workshop/mod_id.txt`. Needs `confirmUpload: true`; `dryRun: true` rehearses |
+| `patch_impact` | what a game update changed that matters to one mod: removed referenced types, harmony-patched methods on changed lines, new types in a namespace the mod lists (a new relic for a relic tracker), changed referenced types, patch note mentions. Defaults to the manifest's `min_game_version` vs the newest decompiled version of any branch; `branch` picks live (`main`) or beta |
+| `patch_dismiss` | stops reporting findings, or single new types, that the developer decided need no work; `restore: true` undoes it |
+| `patch_watch_status` | watcher config, last run, per-mod finding counts; `runNow: true` runs a pass immediately |
+| `patch_file_issues` | one GitHub issue per finding in the mod's own repo; previews unless `confirmCreate: true`, skips findings already filed |
 
 Every env and ref result carries `referenceStatus` (`current`, `stale`, `missing`, `game-not-found`) so an agent knows when a signature may have changed since the last decompile.
 
@@ -98,7 +102,7 @@ The same primer is exposed as the MCP resource `compendium://overview` for clien
 
 The flow is three calls. `workshop_check_prerequisites` validates the listing against what the uploader accepts, checks the preview image size, reminds you when the thumbnail is still the boilerplate's (this never blocks an upload), finds ModUploader, and reads the Steam client's login state from the registry; it writes `dist/workshop-prerequisites.json`. `workshop_package` stages the zip and workspace and returns the exact listing that would be sent. `workshop_deploy` runs the check again, packages, and uploads; it refuses without `confirmUpload: true`, classifies uploader failures (Steam not logged in, stale item id, timeout on a Steam Guard prompt), and returns the item URL and the persona the upload was made as. `dryRun: true` does everything but the upload.
 
-The upload is the only tool whose effect leaves the machine, so the server ships a client-side gate as well: `hooks/workshop-guard.js` is a Claude Code `PreToolUse` hook that blocks `workshop_deploy` unless `confirmUpload` is true, the change note is non-empty, and the repo's prerequisites stamp passed within the last 30 minutes, and then returns an `ask` decision so the owner sees exactly which item is about to be updated and approves it in the permission prompt. Register it in the project or user `settings.json` (the `|| exit 2` keeps it fail-closed when node or the file is missing):
+An upload is public, so the server ships a client-side gate as well: `hooks/workshop-guard.js` is a Claude Code `PreToolUse` hook that blocks `workshop_deploy` unless `confirmUpload` is true, the change note is non-empty, and the repo's prerequisites stamp passed within the last 30 minutes, and then returns an `ask` decision so the owner sees exactly which item is about to be updated and approves it in the permission prompt. Register it in the project or user `settings.json` (the `|| exit 2` keeps it fail-closed when node or the file is missing):
 
 ```json
 "hooks": { "PreToolUse": [ { "matcher": "mcp__sts2-dev-mcp__workshop_deploy",
@@ -107,9 +111,32 @@ The upload is the only tool whose effect leaves the machine, so the server ships
 
 Adding `mcp__sts2-dev-mcp__workshop_deploy` to `permissions.ask` as well keeps the prompt even where the hook is not registered. What the uploader can and cannot do (no headless Steam login, the legal agreement, visibility) is documented in the boilerplate's chapter 11.
 
+## Patch watch
+
+Every server process runs a background check 20 seconds after startup and then every 30 minutes; one process at a time does the work (`.cache/patch-watch/watch.lock`). A pass:
+
+1. checks every installed branch (the Steam install and copies under `game-branches/`) and re-decompiles one only when its install is newer than its reference (`ref_refresh_decompiled`),
+2. reads the game's Steam announcements (public news API, no key),
+3. analyzes every mod repo in the workspace against the newest version of each branch, starting from its `min_game_version` (the version it was last ported to, live or beta),
+4. writes `.cache/patch-watch/report.json`, and files issues when `autoFileIssues` is on.
+
+A finding exists only when a change touches something the mod references. References are read from the mod's source: types it names through its `using` directives or fully qualified, and its harmony targets. A namespace from which one file references at least 10 types counts as a curated list, so a type added to that namespace is flagged for that file. New types are ranked by the game commands (`PowerCmd.Apply`, `CreatureCmd.GainBlock`) they share with the list's existing entries. Severities: removed types and patched methods on changed lines are high, new types in a list are medium, everything else is one low finding per mod.
+
+Raising `min_game_version` does not close a finding. A new type stays open until one of the mod's lists has it, counted from the first `min_game_version` in the manifest's git history. A changed harmony target stays open until its patch file is edited after the finding was first seen. `patch_dismiss` closes either by decision. Remembered and dismissed findings live in `.cache/patch-watch/`, so deleting that folder forgets them.
+
+`hooks/patch-alert.js` brings the report into the session. Register it for `SessionStart` and `UserPromptSubmit`. It speaks only when the session's folder is a mod repo with findings at or above `minSeverity`, or the workspace root, and it names the game branch, and it speaks again in a session only when a finding is new:
+
+```json
+"hooks": {
+  "SessionStart": [ { "hooks": [ { "type": "command", "command": "node \"<path to sts2-dev-mcp>/hooks/patch-alert.js\"", "timeout": 10 } ] } ],
+  "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "node \"<path to sts2-dev-mcp>/hooks/patch-alert.js\"", "timeout": 10 } ] } ] }
+```
+
+Settings live in `patch-watch.json` in the repo root (gitignored; copy `patch-watch.example.json`). `autoFileIssues: true` is the standing approval for the watcher to file every new finding at or above `minSeverity` in each mod repo the logged-in gh account owns. Without it, issues are filed only through `patch_file_issues` with `confirmCreate: true`. `STS2_PATCH_WATCH=0` turns the watcher off for one process.
+
 ## Safety rules
 
-- Nothing writes under the game folder, Steam, or the Workshop content folder. `workshop_deploy` is the only tool whose effect leaves the machine; it needs `confirmUpload: true` per call, re-runs the prerequisites itself, and is gated client-side by `hooks/workshop-guard.js`.
+- Nothing writes under the game folder, Steam, or the Workshop content folder. Two tools have effects that leave the machine. `workshop_deploy` needs `confirmUpload: true` per call, re-runs the prerequisites itself, and is gated client-side by `hooks/workshop-guard.js`. `patch_file_issues` needs `confirmCreate: true` per call. The watcher files issues only when `autoFileIssues` is set in the config. Issues go only to repos owned by the account gh is already logged in as; the server never logs in or switches accounts.
 - `env_mp_test_plan` only plans a local co-op test; the server never starts or ends a game process. The user runs the boilerplate's `scripts/mp-test.ps1`.
 - `game_state` and `game_screenshot` only read (GET `/state`, GET `/screenshot`); the bridge binds 127.0.0.1 only and checks a per-process token and the Host header. Building the bridge never deploys it; the user copies it into a mods folder.
 - `game_console` and `game_run` are the only tools that change a game: POST only, same token and host checks, and the bridge refuses them unless that copy runs from `%LOCALAPPDATA%\sts2-mp-test\game` with `STS2_BRIDGE_ALLOW_ACTIONS=1` (`ActionGate`). `game_console` refuses the four commands whose effect leaves the machine (`sentry`, `cloud`, `leaderboard`, `achievement`).
@@ -127,4 +154,4 @@ python scripts/call-tool.py ref_get_type '{"fullTypeName":"NMapDrawings"}'
 python scripts/test_call_tool.py            # call-tool unit tests
 ```
 
-Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery (including branch folders), reference status, process running, the Steam client probe and the ModUploader wrapper; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and the per-branch cache store; `hooks/` holds the client-side deploy gate; `scripts/` holds the installer, the self-updating launcher, the branch fetch and refresh scripts, and the two test drivers. Rehearse the upload path with `python scripts/call-tool.py workshop_deploy '{"repoPath":"...","changeNote":"...","dryRun":true}'`; no test ever performs a real upload.
+Layout: `Program.cs` hosts the stdio server; `src/Services` holds path discovery (including branch folders), reference status, process running, the Steam client probe and the ModUploader wrapper; `src/Tools` holds one static class per tool group; `src/Compendium` holds the Roslyn extractor, schema, localization loader and the per-branch cache store; `src/Services/PatchWatch` holds the patch watcher; `hooks/` holds the client-side deploy gate and the patch alert; `scripts/` holds the installer, the self-updating launcher, the branch fetch and refresh scripts, and the two test drivers. Rehearse the upload path with `python scripts/call-tool.py workshop_deploy '{"repoPath":"...","changeNote":"...","dryRun":true}'`; no test ever performs a real upload.

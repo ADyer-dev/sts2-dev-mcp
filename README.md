@@ -4,7 +4,7 @@
 
 An MCP server that lets an AI coding agent work on Slay the Spire 2 mods with real information instead of guesses. The agent can look up any game type, query every card, relic and monster, see what a game update changed, and drive a running copy of the game to check that a mod works.
 
-[MCP](https://modelcontextprotocol.io) (Model Context Protocol) is the open standard that lets AI agents call external tools. This server exposes 30 of them.
+[MCP](https://modelcontextprotocol.io) (Model Context Protocol) is the open standard that lets AI agents call external tools. This server exposes 34 of them.
 
 > Unofficial fan project. Not affiliated with or endorsed by Mega Crit. It needs your own installed copy of the game, and this repository contains no game code, text or art.
 
@@ -17,6 +17,7 @@ An MCP server that lets an AI coding agent work on Slay the Spire 2 mods with re
 | `compendium_*` | 9 | What does this card do, what can spawn in act 2, how are rewards rolled? |
 | `game_*` | 4 | What is on screen right now? Run this console command and show me the result. |
 | `knowledge_*` | 4 | What does the modding guide say, and has this problem come up before? |
+| `patch_*` | 4 | Did the last game update touch anything this mod uses? File an issue for it. |
 | `workshop_*` | 3 | Is this mod ready to publish? Package it and upload it to Steam. |
 
 Every tool is documented in [docs/reference.md](docs/reference.md).
@@ -34,6 +35,7 @@ flowchart LR
 
 - **Compendium:** Roslyn parses the locally decompiled source once, joins it to the game's own text tables, and caches a searchable database. Building it takes about two seconds.
 - **Live game:** a small bridge mod runs inside the game and serves state, screenshots and console access to the server over loopback HTTP.
+- **Patch watch:** a background check decompiles new game versions and reports only the changes that touch something a mod uses. A finding stays open until it is handled or dismissed.
 - **Two game branches:** the live and beta versions are kept side by side, so an agent can compare them and keep a mod working on both.
 
 ## Design decisions
@@ -68,7 +70,7 @@ src/Tools          one class per tool group
 src/Services       path discovery, game branches, Steam and uploader wrappers
 src/Compendium     Roslyn extractor, schema, text loader, cache
 bridge/            the in-game bridge mod and its shared wire contract
-hooks/             client-side approval gate for Workshop uploads
+hooks/             approval gate for Workshop uploads, alert for game patches
 tests/             unit and loopback tests
 ```
 

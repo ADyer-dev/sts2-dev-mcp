@@ -1,0 +1,14 @@
+{
+  // copy to patch-watch.json (gitignored); every key is optional and these are the defaults
+  "enabled": true,
+  "intervalMinutes": 30,
+  "autoRefreshDecompiled": true,
+  // true = standing approval to file every new finding as an issue in each mod repo you own, without asking
+  "autoFileIssues": false,
+  "issueLabel": "game-patch",
+  "minSeverity": "medium",
+  "siblingThreshold": 10,
+  "patchNotes": true,
+  "extraModRepos": [],
+  "excludeModRepos": []
+}
