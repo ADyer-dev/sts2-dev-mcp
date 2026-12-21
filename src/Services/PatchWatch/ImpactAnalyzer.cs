@@ -8,6 +8,8 @@ namespace Sts2DevMcp.Services.PatchWatch;
 /// Everything <see cref="ImpactAnalyzer"/> needs for one mod: the type changes between two tags, the mod's references,
 /// the <c>*Cmd</c> calls of every relevant type at the newer tag (keyed by decompiled path), patch notes, whitespace-
 /// insensitive line counts of modified files, and a unified diff per path (used only for harmony targets).
+/// <c>NewTypes</c> are the types lists are checked against, which can reach further back than <c>Changes</c>; null
+/// means the types <c>Changes</c> added.
 /// </summary>
 public sealed record AnalysisInput(
     string ModId,
@@ -19,7 +21,8 @@ public sealed record AnalysisInput(
     IReadOnlyList<PatchNote> Notes,
     IReadOnlyDictionary<string, LineDelta> LineDeltas,
     Func<string, string?> DiffForPath,
-    int SiblingThreshold = AnalysisInput.DefaultSiblingThreshold)
+    int SiblingThreshold = AnalysisInput.DefaultSiblingThreshold,
+    IReadOnlyList<NewType>? NewTypes = null)
 {
     /// <summary>
     /// References from one namespace in one file that mark a curated list. Measured on spire-qol: its lists reference
@@ -35,8 +38,8 @@ public sealed record AnalysisInput(
 /// <item>a referenced type was removed (high)</item>
 /// <item>a harmony-patched method's name is on a changed line of its type (high)</item>
 /// <item>a type was added to a namespace from which the file references at least <c>SiblingThreshold</c> types, the
-/// mark of a curated list such as spire-qol's tracked relics (medium); new types are ranked by the game commands they
-/// share with the list's existing entries</item>
+/// mark of a curated list such as spire-qol's tracked relics, and no list of the mod has it yet (medium); one finding
+/// per game version that added types, ranked by the game commands they share with the list's existing entries</item>
 /// </list>
 /// Per mod (one finding each, low): every other referenced type that changed beyond whitespace (harmony targets whose
 /// patched method was not touched included), and patch notes naming a referenced type that has no source change.
@@ -57,7 +60,11 @@ public static class ImpactAnalyzer
     {
         var changes = input.Changes.GroupBy(c => c.Path).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var toVersion = VersionTags.VersionOf(input.ToTag);
-        var fromVersion = VersionTags.VersionOf(input.FromTag);
+        var newTypes = input.NewTypes ?? input.Changes.Where(c => c.Kind == ChangeKind.Added)
+            .Select(c => new NewType(new VanillaType(c.Assembly, c.Namespace, c.TypeName, c.Path), toVersion)).ToList();
+        // a type in any of the mod's lists is handled: a second list (relics by effect, say) need not repeat it
+        var listed = input.Files.SelectMany(f => f.Types.GroupBy(t => t.Namespace).Where(g => g.Count() >= input.SiblingThreshold))
+            .SelectMany(g => g).Select(t => t.Path).ToHashSet(StringComparer.Ordinal);
         var findings = new List<Finding>();
         // type path -> files that reference it, for the per-mod findings
         var changedUses = new SortedDictionary<string, (VanillaType Type, SortedSet<string> Files)>(StringComparer.Ordinal);
@@ -91,20 +98,19 @@ public static class ImpactAnalyzer
 
             foreach (var group in file.Types.GroupBy(t => t.Namespace).Where(g => g.Count() >= input.SiblingThreshold))
             {
-                var referenced = group.Select(t => t.TypeName).ToHashSet(StringComparer.Ordinal);
-                var added = input.Changes
-                    .Where(c => c.Kind == ChangeKind.Added && c.Namespace == group.Key && c.Assembly == group.First().Assembly && !referenced.Contains(c.TypeName))
-                    .ToList();
-                if (added.Count == 0) continue;
-
-                var evidence = added.Select(a => Evidence(input, a, group)).OrderByDescending(e => e.SharedCommands.Length)
-                    .ThenBy(e => e.TypeName, StringComparer.Ordinal).ToArray();
                 var shortNs = group.Key[(group.Key.LastIndexOf('.') + 1)..];
-                findings.Add(Make(input, FindingKinds.NewInEnumeratedNamespace, "medium", file.RelativePath, [],
-                    $"{added.Count} new {shortNs} type(s) since {fromVersion}, and {file.RelativePath} lists {group.Count()} {shortNs} types: " +
-                    string.Join(", ", evidence.Select(e => e.TypeName)),
-                    $"Review each new type and add the ones that fit to {file.RelativePath}; types that await the same game commands as existing entries come first and likely need only a list entry.",
-                    evidence, added.SelectMany(a => PatchNotesMatcher.Mentions(a.TypeName, input.Notes)).ToArray(), [], group.Key));
+                foreach (var added in newTypes
+                    .Where(n => n.Type.Namespace == group.Key && n.Type.Assembly == group.First().Assembly && !listed.Contains(n.Type.Path))
+                    .GroupBy(n => n.Version).OrderBy(g => VersionTags.Parse(g.Key)))
+                {
+                    var evidence = added.Select(a => Evidence(input, a.Type, group)).OrderByDescending(e => e.SharedCommands.Length)
+                        .ThenBy(e => e.TypeName, StringComparer.Ordinal).ToArray();
+                    findings.Add(Make(input, FindingKinds.NewInEnumeratedNamespace, "medium", file.RelativePath, [],
+                        $"{evidence.Length} {shortNs} type(s) added in {added.Key} are in none of the mod's lists, and {file.RelativePath} lists {group.Count()} {shortNs} types: " +
+                        string.Join(", ", evidence.Select(e => e.TypeName)),
+                        $"Review each new type and add the ones that fit to {file.RelativePath}; types that await the same game commands as existing entries come first and likely need only a list entry. Dismiss the rest with patch_dismiss.",
+                        evidence, added.SelectMany(a => PatchNotesMatcher.Mentions(a.Type.TypeName, input.Notes)).ToArray(), [], group.Key, added.Key));
+                }
             }
 
             foreach (var t in file.Types.Where(t => !changes.ContainsKey(t.Path)))
@@ -158,7 +164,7 @@ public static class ImpactAnalyzer
             .Any(l => l.Length > 0 && l[0] is '+' or '-' && !l.StartsWith("+++") && !l.StartsWith("---") &&
                       Regex.IsMatch(l, $@"\b{Regex.Escape(method)}\b"));
 
-    private static NewTypeEvidence Evidence(AnalysisInput input, TypeChange added, IEnumerable<VanillaType> members)
+    private static NewTypeEvidence Evidence(AnalysisInput input, VanillaType added, IEnumerable<VanillaType> members)
     {
         var mine = input.CommandsByPath.TryGetValue(added.Path, out var c) ? c : new HashSet<string>();
         var shared = new SortedSet<string>(StringComparer.Ordinal);
@@ -181,11 +187,12 @@ public static class ImpactAnalyzer
     private static string Names(IEnumerable<VanillaType> types) => string.Join(", ", types.Select(t => t.TypeName));
 
     private static Finding Make(AnalysisInput input, string kind, string severity, string file, IReadOnlyList<VanillaType> types,
-        string summary, string suggestion, NewTypeEvidence[] newTypes, PatchNoteMention[] notes, string[] details, string? ns = null)
+        string summary, string suggestion, NewTypeEvidence[] newTypes, PatchNoteMention[] notes, string[] details, string? ns = null, string? version = null)
     {
+        version ??= VersionTags.VersionOf(input.ToTag);
         ns ??= types.Select(t => t.Namespace).Distinct().Count() == 1 ? types[0].Namespace : "";
-        var id = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes($"{input.ModId}|{kind}|{file}|{ns}|{VersionTags.VersionOf(input.ToTag)}")))[..12].ToLowerInvariant();
+        var id = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes($"{input.ModId}|{kind}|{file}|{ns}|{version}")))[..12].ToLowerInvariant();
         return new Finding(id, kind, severity, file, ns, summary, suggestion, types.Select(t => t.TypeName).ToArray(), newTypes,
-            notes.DistinctBy(n => n.Snippet).Take(MaxMentionsPerFinding).ToArray(), details);
+            notes.DistinctBy(n => n.Snippet).Take(MaxMentionsPerFinding).ToArray(), details, version);
     }
 }

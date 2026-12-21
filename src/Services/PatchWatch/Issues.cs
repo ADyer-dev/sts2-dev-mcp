@@ -37,8 +37,7 @@ public static partial class IssueComposer
     /// <summary>Title and body for one finding. Plain bullets only, no headings or bold.</summary>
     public static (string Title, string Body) Compose(ModImpact impact, Finding f)
     {
-        var to = $"{VersionTags.VersionOf(impact.ToTag)} ({(impact.Branch == ReferenceStatusProvider.MainBranch ? "live" : impact.Branch)})";
-        var from = impact.FromTag is null ? "?" : VersionTags.VersionOf(impact.FromTag);
+        var to = $"{f.Version} ({(impact.Branch == ReferenceStatusProvider.MainBranch ? "live" : impact.Branch)})";
         var file = f.File.Length == 0 ? impact.ModId : Path.GetFileName(f.File);
         var title = f.Kind switch
         {
@@ -51,7 +50,7 @@ public static partial class IssueComposer
         };
 
         var body = new StringBuilder();
-        body.AppendLine($"Game update {from} to {to} touches {(f.File.Length == 0 ? impact.ModId : f.File)}.");
+        body.AppendLine($"Game {to} touches {(f.File.Length == 0 ? impact.ModId : f.File)}.");
         body.AppendLine();
         body.AppendLine($"- What changed: {f.Summary}");
         body.AppendLine($"- Suggested action: {f.Suggestion}");

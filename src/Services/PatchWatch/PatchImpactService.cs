@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ModelContextProtocol;
 
 namespace Sts2DevMcp.Services.PatchWatch;
@@ -6,7 +7,8 @@ namespace Sts2DevMcp.Services.PatchWatch;
 /// <summary>
 /// Options for one mod's impact analysis. Tags default to the tag of the mod's <c>min_game_version</c> (the version it
 /// was last ported to, on any branch) and the newest decompiled tag of <c>Branch</c>. Without a branch the target is the
-/// branch of <c>ToTag</c>, else the one with the newest version. <c>Notes</c> may hold every recent announcement;
+/// branch of <c>ToTag</c>, else the one with the newest version. An explicit <c>FromTag</c> asks about exactly that range;
+/// otherwise findings skipped in earlier ports are included and dismissed ones left out. <c>Notes</c> may hold every recent announcement;
 /// only those published since the baseline tag are matched.
 /// </summary>
 public sealed record ImpactRequest(
@@ -52,7 +54,10 @@ public static class PatchImpactService
             Directory.GetFiles(dir, "*.csproj").Any(p => File.Exists(Path.Combine(dir, Path.GetFileNameWithoutExtension(p) + ".json")));
     }
 
-    /// <summary>Analyzes one mod repo. A mod already on the newest tag gets an empty finding list and a note.</summary>
+    /// <summary>
+    /// Analyzes one mod repo. New types for its lists are looked up from the version the mod started on, so raising
+    /// <c>min_game_version</c> does not hide one that was skipped; see <see cref="OpenFindings"/> for harmony findings.
+    /// </summary>
     public static async Task<ModImpact> AnalyzeModAsync(Workspace ws, string repoPath, ImpactRequest req, CancellationToken ct)
     {
         var repo = ModRepo.Open(repoPath);
@@ -74,7 +79,7 @@ public static class PatchImpactService
             return Empty(min is null
                 ? $"{repo.ModId}.json has no min_game_version; pass fromTag to choose the version the mod was last ported to."
                 : $"No decompiled tag at or before min_game_version {min}; pass fromTag.");
-        if (VersionTags.Parse(fromTag) >= VersionTags.Parse(toTag))
+        if (VersionTags.Parse(fromTag) > VersionTags.Parse(toTag))
             return Empty($"{repo.ModId} is ported to {VersionTags.VersionOf(fromTag)} and '{branch}' is at {VersionTags.VersionOf(toTag)}; nothing to port.");
 
         // tag:folder trees, so versions stored in different branch folders compare by content
@@ -87,10 +92,16 @@ public static class PatchImpactService
         foreach (var removed in changes.Where(c => c.Kind == ChangeKind.Removed))
             index.Add(new VanillaType(removed.Assembly, removed.Namespace, removed.TypeName, removed.Path));
 
+        var open = req.FromTag is null;
+        var dismissed = open ? OpenFindings.DismissedFor(ws, repo.ModId) : Dismissals.None;
+        var listBase = open ? await FirstPortedTagAsync(repo, tags, branch, fromTag, ct) : fromTag;
+        var newTypes = (await NewTypesAsync(ws, tags, listBase, toTag, ct))
+            .Where(n => !dismissed.Types.Contains($"{n.Type.Namespace}.{n.Type.TypeName}")).ToList();
+
         var files = ModReferenceScanner.Scan(repo.Root, index);
         var referencedNamespaces = files.SelectMany(f => f.Types).Select(t => t.Namespace).ToHashSet(StringComparer.Ordinal);
         var commandPaths = files.SelectMany(f => f.Types).Select(t => t.Path)
-            .Concat(changes.Where(c => c.Kind == ChangeKind.Added && referencedNamespaces.Contains(c.Namespace)).Select(c => c.Path))
+            .Concat(newTypes.Where(n => referencedNamespaces.Contains(n.Type.Namespace)).Select(n => n.Type.Path))
             .Distinct(StringComparer.Ordinal).ToList();
         var commands = await CommandsAsync(ws, toTag, toFolder, commandPaths, ct);
 
@@ -101,11 +112,53 @@ public static class PatchImpactService
 
         var notes = req.Notes is { Count: > 0 } ? await NotesSinceAsync(ws, fromTag, req.Notes, ct) : [];
         var input = new AnalysisInput(repo.ModId, fromTag, toTag, changes, files, commands, notes, lines,
-            p => diffs.GetValueOrDefault(p), req.SiblingThreshold);
+            p => diffs.GetValueOrDefault(p), req.SiblingThreshold, newTypes);
         var findings = ImpactAnalyzer.Analyze(input);
+        // skipped harmony findings are reported once, with the newest version, not again for every branch
+        if (open && IsNewest(tags, toTag))
+            findings.AddRange(OpenFindings.Carried(ws, repo.ModId, repo.Root, VersionTags.Parse(fromTag)!).Where(c => findings.All(f => f.Id != c.Id)));
+        findings.RemoveAll(f => dismissed.Findings.Contains(f.Id));
         return new ModImpact(repo.ModId, repo.Root, min, fromTag, toTag, remote?.Slug, findings.ToArray(),
-            findings.Count == 0 ? $"Nothing {repo.ModId} references changed between {fromTag} and {toTag}." : null);
+            findings.Count > 0 ? null
+            : fromTag == toTag ? $"{repo.ModId} is ported to {VersionTags.VersionOf(toTag)} and nothing is left open."
+            : $"Nothing {repo.ModId} references changed between {fromTag} and {toTag}.");
     }
+
+    private static bool IsNewest(string[] tags, string tag) => !tags.Any(t => VersionTags.Parse(t) > VersionTags.Parse(tag));
+
+    /// <summary>
+    /// The tag of the first <c>min_game_version</c> in the manifest's git history: types the game already had then were
+    /// the developer's choice to leave out. A mod older than every tag starts at the oldest one; without history the
+    /// answer is <paramref name="fromTag"/>.
+    /// </summary>
+    private static async Task<string> FirstPortedTagAsync(ModRepo repo, string[] tags, string branch, string fromTag, CancellationToken ct)
+    {
+        var log = await ProcessRunner.RunAsync("git", ["-C", repo.Root, "log", "--reverse", "--format=", "-p", "-G", "min_game_version",
+            "--", repo.ModId + ".json"], null, 60, ct);
+        var first = Regex.Match(log.Succeeded ? log.StdOut : "", "^\\+\\s*\"min_game_version\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Multiline);
+        if (!first.Success) return fromTag;
+        var tag = VersionTags.BaselineTag(tags, branch, first.Groups[1].Value)
+            ?? tags.Where(t => VersionTags.Parse(t) is not null).OrderBy(VersionTags.Parse).First();
+        return VersionTags.Parse(tag) < VersionTags.Parse(fromTag) ? tag : fromTag;
+    }
+
+    /// <summary>Types at <paramref name="toTag"/> that <paramref name="baseTag"/> lacks, each with the first decompiled version that had it.</summary>
+    private static async Task<List<NewType>> NewTypesAsync(Workspace ws, string[] tags, string baseTag, string toTag, CancellationToken ct)
+    {
+        var known = await PathsAtAsync(ws, baseTag, ct);
+        var target = await PathsAtAsync(ws, toTag, ct);
+        var result = new List<NewType>();
+        var between = tags.Where(t => VersionTags.Parse(t) > VersionTags.Parse(baseTag) && VersionTags.Parse(t) < VersionTags.Parse(toTag))
+            .OrderBy(VersionTags.Parse).DistinctBy(VersionTags.VersionOf);
+        foreach (var tag in between.Append(toTag))
+            foreach (var path in (tag == toTag ? target : await PathsAtAsync(ws, tag, ct)).Where(p => target.Contains(p) && known.Add(p)))
+                if (ContentChanges.TypeFromPath(path) is { } type) result.Add(new NewType(type, VersionTags.VersionOf(tag)));
+        return result;
+    }
+
+    private static async Task<HashSet<string>> PathsAtAsync(Workspace ws, string tag, CancellationToken ct) =>
+        (await Git(ws, ct, "ls-tree", "-r", "--name-only", $"{tag}:{await FolderAtAsync(ws, tag, ct)}"))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
     /// The folder that holds a tag's code. Usually the tag's branch name, but a tag renamed after the fact keeps the
@@ -143,7 +196,9 @@ public static class PatchImpactService
         {
             try
             {
-                mods.Add(await AnalyzeModAsync(ws, repo, new ImpactRequest(ToTag: toTag, Notes: notes, SiblingThreshold: config.SiblingThreshold), ct));
+                var impact = await AnalyzeModAsync(ws, repo, new ImpactRequest(ToTag: toTag, Notes: notes, SiblingThreshold: config.SiblingThreshold), ct);
+                if (IsNewest(tags, toTag)) OpenFindings.Remember(ws, impact);
+                mods.Add(impact);
             }
             catch (Exception ex) when (ex is McpException or IOException or JsonException or InvalidOperationException)
             {

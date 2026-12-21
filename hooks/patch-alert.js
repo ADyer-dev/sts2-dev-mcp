@@ -79,11 +79,13 @@ function buildAlert(report, cwd, minSeverity, workspaceRoot) {
     const lines = [`sts2-dev-mcp patch watch: game updates affect ${modId}. Tell the developer about these before other work:`];
     for (const { m, findings } of mine) {
       const sorted = [...findings].sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0));
-      lines.push(`${target(m)}, compared with ${version(m.fromTag)}: ${findings.length} finding(s) at or above ${minSeverity}`);
+      const since = m.fromTag === m.toTag ? 'left open by earlier ports' : `compared with ${version(m.fromTag)}`;
+      lines.push(`${target(m)}, ${since}: ${findings.length} finding(s) at or above ${minSeverity}`);
       lines.push(...sorted.slice(0, MAX_LINES).map(line));
       if (findings.length > MAX_LINES) lines.push(`- and ${findings.length - MAX_LINES} more`);
     }
-    lines.push(`Details: patch_impact repoPath="${repoPath}" (branch picks the game branch).`);
+    lines.push(`Details: patch_impact repoPath="${repoPath}" (branch picks the game branch). ` +
+      'If the developer decides one needs no work, patch_dismiss stops it.');
     if (gitHubRepo)
       lines.push(`Offer to file them as issues in ${gitHubRepo}: patch_file_issues previews, confirmCreate=true files after the developer agrees.`);
     return { text: lines.join('\n'), keys: keysOf(mine) };
@@ -92,7 +94,7 @@ function buildAlert(report, cwd, minSeverity, workspaceRoot) {
   if (workspaceRoot && here === norm(workspaceRoot) && affected.length > 0) {
     const lines = [
       'sts2-dev-mcp patch watch: game updates affect these mods. Tell the developer:',
-      ...affected.map((x) => `- ${x.m.modId} on ${target(x.m)}: ${x.findings.length} finding(s) since ${version(x.m.fromTag)}`),
+      ...affected.map((x) => `- ${x.m.modId} on ${target(x.m)}: ${x.findings.length} open finding(s)`),
       'Run patch_impact on a mod for details.',
     ];
     return { text: lines.join('\n'), keys: keysOf(affected) };

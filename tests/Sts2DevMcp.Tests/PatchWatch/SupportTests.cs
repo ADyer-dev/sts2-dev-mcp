@@ -132,7 +132,7 @@ public sealed class SupportTests
     {
         var finding = new Finding("abc123def456", FindingKinds.NewInEnumeratedNamespace, "medium", "src/TrackedRelics.cs",
             "MegaCrit.Sts2.Core.Models.Relics", "2 new types", "Add them", [],
-            [new NewTypeEvidence("WhittlingKnife", "p", ["PowerCmd.Apply"], ["ReptileTrinket"])], [], []);
+            [new NewTypeEvidence("WhittlingKnife", "p", ["PowerCmd.Apply"], ["ReptileTrinket"])], [], [], "v0.113.0");
         var impact = new ModImpact("SpireQol", "C:/r", "0.111.0", "main-v0.111.0", "public-beta-v0.113.0", "ADyer-dev/sts2-spire-qol", [finding], null);
 
         var (title, body) = IssueComposer.Compose(impact, finding);

@@ -17,6 +17,9 @@ public sealed record ModStatusLine(string ModId, string Branch, string? FromTag,
 public sealed record PatchWatchStatusResult(string ConfigPath, PatchWatchConfig Config, string? ConfigProblem, WatchRunState? LastRun,
     DateTimeOffset? ReportGeneratedAt, ModStatusLine[] Mods, ReferenceStatus ReferenceStatus);
 
+/// <summary>The mod's dismissals after the call, and what is still open.</summary>
+public sealed record DismissResult(string ModId, Dismissals Dismissed, int StillOpen);
+
 public sealed record FileIssuesResult(string ModId, string? Repo, bool Created, IssueOutcome[] Issues, string Next);
 
 /// <summary>
@@ -31,7 +34,9 @@ public static class PatchTools
         "List what a game update changed that matters to one mod: referenced types removed or changed, harmony targets " +
         "changed, new types in a namespace the mod enumerates (e.g. a new relic when the mod keeps a list of relics), and " +
         "patch notes naming referenced types. Compares the decompiled tag of the mod's min_game_version (the version it " +
-        "was last ported to, live or beta) with the newest decompiled version unless branch or tags are given. Call it at the start of any " +
+        "was last ported to, live or beta) with the newest decompiled version unless branch or tags are given. Without fromTag it also " +
+        "returns what earlier ports skipped: new types still missing from the mod's lists, and changed harmony targets whose " +
+        "patch file was not touched. Findings stay until handled or dismissed with patch_dismiss. Call it at the start of any " +
         "port to a new game version. When the result says issue filing is available, offer the user patch_file_issues.")]
     public static async Task<PatchImpactResult> PatchImpact(
         Workspace ws,
@@ -82,6 +87,54 @@ public static class PatchTools
             ReferenceStatusProvider.Compute(ws, GamePaths.DetectBranches(ws)));
     }
 
+    [McpServerTool(Name = "patch_dismiss"), Description(
+        "Stop reporting patch findings the developer decided need no work: findingIds hides whole findings, types hides new " +
+        "game types that do not belong in the mod's lists (e.g. 'WhittlingKnife') while the rest of the finding stays. " +
+        "restore=true undoes it. Only call it for what the developer said to dismiss; handled findings close on their own.")]
+    public static async Task<DismissResult> PatchDismiss(
+        Workspace ws,
+        [Description("Mod repo folder")] string repoPath,
+        [Description("Finding ids from patch_impact")] string[]? findingIds = null,
+        [Description("New type names listed in a finding's newTypes")] string[]? types = null,
+        [Description("Report these again instead of dismissing them")] bool restore = false,
+        CancellationToken ct = default)
+    {
+        var ids = findingIds ?? [];
+        var names = types ?? [];
+        if (ids.Length + names.Length == 0) throw new McpException("Pass findingIds or types.");
+        var config = PatchWatchConfig.Load(ws, out _);
+        var request = new ImpactRequest(SiblingThreshold: config.SiblingThreshold);
+        var impact = await PatchImpactService.AnalyzeModAsync(ws, repoPath, request, ct);
+        var current = OpenFindings.DismissedFor(ws, impact.ModId);
+
+        // names resolve against what can be dismissed, or against what was dismissed when restoring
+        var fullNames = restore ? current.Types
+            : impact.Findings.SelectMany(f => f.NewTypes.Select(n => $"{f.Namespace}.{n.TypeName}")).Distinct().ToArray();
+        var knownIds = restore ? current.Findings : impact.Findings.Select(f => f.Id).ToArray();
+        var matched = fullNames.Where(n => names.Contains(n) || names.Contains(n[(n.LastIndexOf('.') + 1)..])).ToArray();
+        var unknown = ids.Except(knownIds)
+            .Concat(names.Where(n => !matched.Any(m => m == n || m.EndsWith("." + n, StringComparison.Ordinal)))).ToArray();
+        if (unknown.Length > 0)
+            throw new McpException($"Not {(restore ? "dismissed" : "an open finding or new type")} for {impact.ModId}: {string.Join(", ", unknown)}. Nothing was changed.");
+
+        var updated = restore
+            ? new Dismissals(current.Findings.Except(ids).ToArray(), current.Types.Except(matched).ToArray())
+            : new Dismissals(current.Findings.Union(ids).ToArray(), current.Types.Union(matched).ToArray());
+        OpenFindings.SaveDismissed(ws, impact.ModId, updated);
+
+        // refresh this mod in the report, so the alert hook does not repeat a dismissed finding until the next pass
+        if (PatchWatchRunner.ReadReport(ws) is { } report)
+        {
+            var mods = new List<ModImpact>();
+            foreach (var m in report.Mods)
+                mods.Add(m.ModId == impact.ModId && m.FromTag is not null
+                    ? await PatchImpactService.AnalyzeModAsync(ws, m.RepoPath, request with { ToTag = m.ToTag }, ct) : m);
+            PatchWatchRunner.WriteReport(ws, report with { Mods = mods.ToArray() });
+        }
+        var after = await PatchImpactService.AnalyzeModAsync(ws, repoPath, request, ct);
+        return new DismissResult(impact.ModId, updated, config.Relevant(after).Length);
+    }
+
     [McpServerTool(Name = "patch_file_issues"), Description(
         "File patch_impact findings as GitHub issues in the mod's own repo, one issue per finding, labelled 'game-patch' " +
         "by default. Without confirmCreate it only previews titles and bodies; nothing leaves the machine. With " +
@@ -103,7 +156,7 @@ public static class PatchTools
             ? impact.Findings.Where(f => findingIds.Contains(f.Id)).ToList()
             : config.Relevant(impact).ToList();
         if (findingIds is { Length: > 0 } && selected.Count != findingIds.Length)
-            throw new McpException($"Unknown finding id(s): {string.Join(", ", findingIds.Except(selected.Select(f => f.Id)))}. Ids change with the target version; re-run patch_impact.");
+            throw new McpException($"Unknown finding id(s): {string.Join(", ", findingIds.Except(selected.Select(f => f.Id)))}. A finding may have been handled since; re-run patch_impact.");
         if (selected.Count == 0)
             return new FileIssuesResult(impact.ModId, impact.GitHubRepo, false, [], "No findings to file.");
 

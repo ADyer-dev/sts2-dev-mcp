@@ -52,10 +52,18 @@ test('a mod with no relevant findings and unrelated folders stay silent', () => 
   assert.strictEqual(buildAlert(report, os.homedir(), 'medium', root), null);
 });
 
+test('a finding left by an earlier port says so', () => {
+  const ported = structuredClone(report);
+  ported.mods = [{ ...ported.mods[0], fromTag: 'public-beta-v0.113.0' }];
+  const alert = buildAlert(ported, qol, 'medium', root);
+  assert.match(alert.text, /left open by earlier ports/);
+  assert.match(alert.text, /patch_dismiss/);
+});
+
 test('workspace root summarizes affected mods', () => {
   const alert = buildAlert(report, root, 'medium', root);
-  assert.match(alert.text, /SpireQol on public-beta v0\.113\.0: 1 finding/);
-  assert.match(alert.text, /SpireQol on live v0\.111\.1: 1 finding/);
+  assert.match(alert.text, /SpireQol on public-beta v0\.113\.0: 1 open finding/);
+  assert.match(alert.text, /SpireQol on live v0\.111\.1: 1 open finding/);
   assert.doesNotMatch(alert.text, /DrawTheSpire/);
 });
 

@@ -68,6 +68,7 @@ Before it starts the transport, the server runs a self check. The check needs a 
 | `workshop_package` | `dist/<Id>-<version>.zip` and the ModUploader workspace `dist/workshop/<Id>/` built from the committed `workshop/` listing; nothing uploaded |
 | `workshop_deploy` | re-checks, packages, runs `ModUploader upload`; creates or updates the item and records a new id in `workshop/mod_id.txt`. Needs `confirmUpload: true`; `dryRun: true` rehearses |
 | `patch_impact` | what a game update changed that matters to one mod: removed referenced types, harmony-patched methods on changed lines, new types in a namespace the mod lists (a new relic for a relic tracker), changed referenced types, patch note mentions. Defaults to the manifest's `min_game_version` vs the newest decompiled version of any branch; `branch` picks live (`main`) or beta |
+| `patch_dismiss` | stops reporting findings, or single new types, that the developer decided need no work; `restore: true` undoes it |
 | `patch_watch_status` | watcher config, last run, per-mod finding counts; `runNow: true` runs a pass immediately |
 | `patch_file_issues` | one GitHub issue per finding in the mod's own repo; previews unless `confirmCreate: true`, skips findings already filed |
 
@@ -120,6 +121,8 @@ Every server process runs a background check 20 seconds after startup and then e
 4. writes `.cache/patch-watch/report.json`, and files issues when `autoFileIssues` is on.
 
 A finding exists only when a change touches something the mod references. References are read from the mod's source: types it names through its `using` directives or fully qualified, and its harmony targets. A namespace from which one file references at least 10 types counts as a curated list, so a type added to that namespace is flagged for that file. New types are ranked by the game commands (`PowerCmd.Apply`, `CreatureCmd.GainBlock`) they share with the list's existing entries. Severities: removed types and patched methods on changed lines are high, new types in a list are medium, everything else is one low finding per mod.
+
+Raising `min_game_version` does not close a finding. A new type stays open until one of the mod's lists has it, counted from the first `min_game_version` in the manifest's git history. A changed harmony target stays open until its patch file is edited after the finding was first seen. `patch_dismiss` closes either by decision. Remembered and dismissed findings live in `.cache/patch-watch/`, so deleting that folder forgets them.
 
 `hooks/patch-alert.js` brings the report into the session. Register it for `SessionStart` and `UserPromptSubmit`. It speaks only when the session's folder is a mod repo with findings at or above `minSeverity`, or the workspace root, and it names the game branch, and it speaks again in a session only when a finding is new:
 

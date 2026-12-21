@@ -9,6 +9,9 @@ public sealed record TypeChange(string Assembly, string Namespace, string TypeNa
 /// <summary>A type in the decompiled reference (game or BaseLib). <c>Path</c> is relative to the branch folder.</summary>
 public sealed record VanillaType(string Assembly, string Namespace, string TypeName, string Path);
 
+/// <summary>A type added to the game after the mod started, and the version ("v0.113.0") that added it.</summary>
+public sealed record NewType(VanillaType Type, string Version);
+
 /// <summary>A harmony patch target: the patched type and, when the attribute names it, the method.</summary>
 public sealed record PatchedMember(VanillaType Type, string? Method);
 
@@ -53,8 +56,8 @@ public static class FindingKinds
 /// <summary>
 /// One relevant change. Per-file kinds (removed, harmony, new-in-enumerated-namespace) name the mod file where the fix
 /// goes; per-mod kinds (referenced-type-changed, patch-notes-mention) have an empty <c>File</c> and list one line per
-/// type with the files using it in <c>Details</c>. <c>Id</c> is stable for the same mod, kind, file, namespace and
-/// target version, so a finding is filed as an issue at most once per game version, whichever branch ships it. <c>Severity</c> is high, medium or low.
+/// type with the files using it in <c>Details</c>. <c>Version</c> is the game version the change belongs to: the one that
+/// added a new type, else the target version. <c>Id</c> is stable for the same mod, kind, file, namespace and version, so a finding is filed as an issue at most once per game version, whichever branch ships it. <c>Severity</c> is high, medium or low.
 /// </summary>
 public sealed record Finding(
     string Id,
@@ -67,7 +70,8 @@ public sealed record Finding(
     string[] Types,
     NewTypeEvidence[] NewTypes,
     PatchNoteMention[] PatchNotes,
-    string[] Details);
+    string[] Details,
+    string Version);
 
 /// <summary>Severity ordering: high &gt; medium &gt; low.</summary>
 public static class Severity

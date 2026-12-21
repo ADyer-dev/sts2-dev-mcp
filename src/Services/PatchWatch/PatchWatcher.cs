@@ -86,7 +86,7 @@ public static class PatchWatchRunner
             }
 
             var report = await PatchImpactService.BuildReportAsync(ws, config, notes, warnings, branches.Select(b => b.Branch).ToList(), ct);
-            PatchWatchPaths.WriteAtomic(PatchWatchPaths.ReportPath(ws), JsonSerializer.Serialize(report, PatchWatchPaths.Json));
+            WriteReport(ws, report);
 
             var filed = new List<string>();
             if (config.AutoFileIssues)
@@ -116,6 +116,10 @@ public static class PatchWatchRunner
 
     /// <summary>The newest report, or null before the first pass.</summary>
     public static PatchReport? ReadReport(Workspace ws) => ReadJson<PatchReport>(PatchWatchPaths.ReportPath(ws));
+
+    /// <summary>Replaces the report the alert hook reads.</summary>
+    public static void WriteReport(Workspace ws, PatchReport report) =>
+        PatchWatchPaths.WriteAtomic(PatchWatchPaths.ReportPath(ws), JsonSerializer.Serialize(report, PatchWatchPaths.Json));
 
     private static T? ReadJson<T>(string path) where T : class
     {
