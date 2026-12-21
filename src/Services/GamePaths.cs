@@ -26,8 +26,7 @@ public sealed record ReleaseInfo(
 public sealed record BaseLibInfo(bool Found, string? Version, string? ManifestPath, string Source);
 
 /// <summary>
-/// One installed copy of the game, named by the Steam branch its release_info.json reports (<c>main</c> for the
-/// default branch). The Steam install is one; folders fetched by scripts/fetch-branch.ps1 under
+/// One installed copy of the game, named by the Steam branch it came from (<c>main</c> for the live branch). The Steam install is one; folders fetched by scripts/fetch-branch.ps1 under
 /// <c>&lt;root&gt;/game-branches/</c> or listed in <c>STS2_BRANCH_PATHS</c> are the others.
 /// </summary>
 public sealed record BranchInstall(string Branch, string Sts2Path, string Sts2DataDir, ReleaseInfo ReleaseInfo, string Source);
@@ -131,7 +130,7 @@ public static class GamePaths
             folder = Path.GetFullPath(folder.Trim().Trim('"'));
             var info = ReadReleaseInfo(folder);
             if (info is null) return;
-            var branch = ReferenceStatusProvider.BranchFolder(info);
+            var branch = ReferenceStatusProvider.BranchFolder(info, SteamBranchOf(folder));
             if (installs.Any(i => i.Branch.Equals(branch, StringComparison.OrdinalIgnoreCase))) return;
             installs.Add(new BranchInstall(branch, folder, DataDirFor(folder, steam.Os), info, source));
         }
@@ -145,6 +144,35 @@ public static class GamePaths
                 Add(dir, BranchesFolder);
 
         return installs.OrderBy(i => i.Branch == "main" ? 0 : 1).ThenBy(i => i.Branch, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Steam's name for the branch in a game folder (<c>public</c> is live), or null when steam has no record of it.
+    /// Read from the branch.json that scripts/fetch-branch.ps1 writes, else from the app manifest beside a Steam install.
+    /// Mirrors the boilerplate's scripts/lib/steam-branch.ps1.
+    /// </summary>
+    public static string? SteamBranchOf(string folder)
+    {
+        try
+        {
+            var record = Path.Combine(folder, "branch.json");
+            if (File.Exists(record))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(record));
+                return doc.RootElement.GetProperty("beta").GetString();
+            }
+            var manifest = Path.GetFullPath(Path.Combine(folder, "..", "..", $"appmanifest_{SteamAppId}.acf"));
+            if (!File.Exists(manifest)) return null;
+            // MountedConfig is the branch on disk; UserConfig is the one steam will switch to
+            var mounted = Regex.Match(File.ReadAllText(manifest), "\"MountedConfig\"\\s*\\{([^{}]*)\\}");
+            if (!mounted.Success) return null;
+            var key = Regex.Match(mounted.Groups[1].Value, "\"BetaKey\"\\s+\"([^\"]+)\"");
+            return key.Success ? key.Groups[1].Value : "public";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Reads release_info.json from a game folder or a decompiled branch folder; null when absent.</summary>

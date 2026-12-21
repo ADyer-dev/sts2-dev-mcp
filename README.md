@@ -10,7 +10,7 @@ Phases 1 and 2a of the plan in `../planning/sts2-dev-mcp-plan.md` (environment, 
 - The workspace layout this repo was designed for: `sts2-mod-boilerplate/`, `decompiled/` and this repo as siblings under one root
 - `python` on PATH for the pck tools (the boilerplate's `pck-extract.py`)
 - `git` and `ilspycmd` for `ref_refresh_decompiled` and `ref_diff_versions`
-- For `scripts/fetch-branch.ps1` only: SteamCMD (on PATH, at `C:\steamcmd\steamcmd.exe`, or passed as `-SteamCmd`) and a Steam account that owns the game
+- For `scripts/fetch-branch.ps1` only: the Steam client, running and signed in to an account that owns the game
 - For `workshop_deploy` only: Mega Crit's [ModUploader](https://github.com/megacrit/sts2-mod-uploader/releases) unzipped to `%LOCALAPPDATA%\Programs\ModUploader` (or pointed at by `STS2_MOD_UPLOADER`) and a running, logged-in Steam client
 
 ## Install
@@ -77,15 +77,15 @@ Every env and ref result carries `referenceStatus` (`current`, `stale`, `missing
 
 Slay the Spire 2 ships a live branch and a beta branch, and a mod has to stay correct against both. The reference repo stores each branch in its own folder (`decompiled/main`, `decompiled/<beta>`) with tags `<branch>-<version>`, and every `ref_*` and `compendium_*` tool takes `branch`, defaulting to `main` (the live branch) whenever it is installed or decompiled. `env_game_version` lists every branch the machine knows with its install, version and reference freshness.
 
-Steam keeps one branch installed, so a second branch comes from SteamCMD without touching the Steam client:
+Steam keeps one branch installed. The other one is downloaded into its own folder by the running Steam client, with no SteamCMD, password or Steam Guard code:
 
 ```
-powershell -File scripts/fetch-branch.ps1 -Beta beta -Username <steam account>   # first run asks for password and Steam Guard
-powershell -File scripts/refresh-branches.ps1                                    # decompile every installed branch whose reference is stale
-powershell -File scripts/refresh-branches.ps1 -Fetch -Register -At 04:00          # and do that daily (plus at logon) as a scheduled task
+powershell -File scripts/fetch-branch.ps1                       # live; -Beta public-beta for the beta
+powershell -File scripts/refresh-branches.ps1 -Fetch            # fetch the branch Steam does not have, then decompile every stale one
+powershell -File scripts/refresh-branches.ps1 -Fetch -Register  # keep doing that every 4 hours as a scheduled task
 ```
 
-`fetch-branch.ps1` downloads into `<root>/game-branches/<branch>/` (self-ignored by a `.gitignore` it writes) and records the beta name and account in `branch.json` so the scheduled refresh can repeat the download. A branch installed elsewhere can be listed in `STS2_BRANCH_PATHS` (semicolon-separated game folders). Localization is extracted per branch into `.cache/pck/SlayTheSpire2[-<branch>]`, and the compendium cache is per branch and version, so a session can ask about both without rebuilding either. The Steam client's own install is only ever read; switching it between branches stays a manual choice in the Steam UI, and `env_game_version` shows which branch it is on.
+`fetch-branch.ps1` downloads into `<root>/game-branches/<branch>/` (self-ignored by a `.gitignore` it writes) and records the branch and manifest id in `branch.json`, so a run with nothing new exits at once. A branch installed elsewhere can be listed in `STS2_BRANCH_PATHS` (semicolon-separated game folders). An install is `main` when Steam's own records say `public`: live and beta builds both write their version tag as the branch in release_info.json, so that file only decides when Steam has no record. Localization is extracted per branch into `.cache/pck/SlayTheSpire2[-<branch>]`, and the compendium cache is per branch and version, so a session can ask about both without rebuilding either. The Steam client's own install is only ever read.
 
 ## Compendium
 
