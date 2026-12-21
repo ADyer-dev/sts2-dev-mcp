@@ -1,23 +1,21 @@
 <#
 .SYNOPSIS
-  Keeps the decompiled reference current for every installed game branch, optionally on a schedule.
+  Keeps the decompiled reference current for the live and the beta branch, optionally on a schedule.
 
 .DESCRIPTION
   For each install the server knows (the Steam install, STS2_BRANCH_PATHS, and <root>/game-branches/*) this
   reads release_info.json, compares version and commit to decompiled/<branch>/release_info.json, and runs the
-  boilerplate's update-decompiled.ps1 -GamePath <install> when they differ. With -Fetch, every game-branches folder
-  that has a branch.json (written by fetch-branch.ps1) is first updated through SteamCMD, so a beta patch is picked
-  up without touching the Steam client. The Steam client's own install is never modified; switching it between
-  branches stays a manual choice in the Steam UI.
+  boilerplate's update-decompiled.ps1 -GamePath <install> when they differ. With -Fetch, whichever of 'public' and
+  'public-beta' Steam does not have installed is first downloaded by fetch-branch.ps1, so both branches stay current.
+  The Steam client's own install is never modified.
 
-  -Register creates a Windows scheduled task that runs this script (with -Fetch when given) every day at the given
-  time and at every logon, as the current user; -Unregister removes it. The task runs hidden and logs to
-  <root>/sts2-dev-mcp/.cache/refresh-branches.log.
+  -Register creates a scheduled task that runs this script (with -Fetch when given) every four hours as the current
+  user, without a window; a run missed while the machine was off starts when it is back. Steam must be running and
+  signed in for a download; otherwise the run logs that and the next one tries again. -Unregister removes the task.
+  The log is <root>/sts2-dev-mcp/.cache/refresh-branches.log.
 
 .PARAMETER Fetch
-  Update the game-branches folders through SteamCMD before comparing. Needs the SteamCMD session cached by
-  fetch-branch.ps1; an expired session makes steamcmd prompt, which fails under the scheduler, so re-run
-  fetch-branch.ps1 by hand when the log shows exit code 5.
+  Download the branch Steam does not have installed before comparing.
 
 .PARAMETER Force
   Decompile every branch even when its tag already exists.
@@ -28,15 +26,12 @@
 .PARAMETER Unregister
   Delete the scheduled task.
 
-.PARAMETER At
-  Daily time for the scheduled task, HH:mm. Default 04:00.
-
 .PARAMETER Root
   Workspace root. Default: this repo's parent.
 
 .EXAMPLE
-  powershell -File scripts/refresh-branches.ps1            # refresh what is stale, now
-  powershell -File scripts/refresh-branches.ps1 -Fetch -Register -At 05:30
+  powershell -File scripts/refresh-branches.ps1 -Fetch             # refresh what is stale, now
+  powershell -File scripts/refresh-branches.ps1 -Fetch -Register   # and keep doing it
 #>
 [CmdletBinding()]
 param(
@@ -44,13 +39,15 @@ param(
     [switch]$Force,
     [switch]$Register,
     [switch]$Unregister,
-    [string]$At = '04:00',
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    [string]$Root
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
 $taskName = 'sts2-dev-mcp refresh branches'
 $boilerplate = Join-Path $Root 'sts2-mod-boilerplate'
+# branch naming is shared with update-decompiled.ps1, which writes the folders compared below
+. (Join-Path $boilerplate 'scripts\lib\steam-branch.ps1')
 $decompiled = Join-Path $Root 'decompiled'
 $branchesRoot = Join-Path $Root 'game-branches'
 $logDir = Join-Path $Root 'sts2-dev-mcp\.cache'
@@ -64,19 +61,19 @@ function Write-Log([string]$message) {
 }
 
 if ($Unregister) {
-    schtasks /Delete /TN $taskName /F | Out-Null
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
     Write-Log "scheduled task '$taskName' removed"
     return
 }
 
 if ($Register) {
-    $self = [IO.Path]::GetFullPath($PSCommandPath)
     $flags = if ($Fetch) { ' -Fetch' } else { '' }
-    $action = "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$self`"$flags -Root `"$([IO.Path]::GetFullPath($Root))`""
-    # two triggers: daily at the chosen time, and at logon so a machine that was off at that time catches up
-    schtasks /Create /F /TN $taskName /SC DAILY /ST $At /TR $action /RL LIMITED | Out-Null
-    schtasks /Create /F /TN "$taskName (logon)" /SC ONLOGON /TR $action /RL LIMITED | Out-Null
-    Write-Log "scheduled task '$taskName' registered: daily at $At and at logon; action: $action"
+    # conhost --headless keeps a console window from flashing up on every run
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell -NoProfile -ExecutionPolicy Bypass -File `"$([IO.Path]::GetFullPath($PSCommandPath))`"$flags -Root `"$([IO.Path]::GetFullPath($Root))`""
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 4)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+    Write-Log "scheduled task '$taskName' registered: every 4 hours"
     return
 }
 
@@ -84,11 +81,6 @@ function Read-ReleaseInfo([string]$folder) {
     $file = Join-Path $folder 'release_info.json'
     if (-not (Test-Path $file)) { return $null }
     try { return Get-Content $file -Raw | ConvertFrom-Json } catch { return $null }
-}
-
-function Get-BranchFolder($info) {
-    if (-not $info.branch -or $info.branch -eq $info.version) { return 'main' }
-    return ($info.branch -replace '[^A-Za-z0-9_.-]', '_')
 }
 
 # same discovery order as GamePaths.DetectBranches: steam install, STS2_BRANCH_PATHS, game-branches/*
@@ -109,16 +101,14 @@ function Find-SteamGame {
     return $candidates | Where-Object { $_ -and (Test-Path (Join-Path $_ 'release_info.json')) } | Select-Object -First 1
 }
 
-if ($Fetch -and (Test-Path $branchesRoot)) {
-    foreach ($dir in Get-ChildItem $branchesRoot -Directory) {
-        $config = Join-Path $dir.FullName 'branch.json'
-        if (-not (Test-Path $config)) { continue }
-        $cfg = Get-Content $config -Raw | ConvertFrom-Json
-        Write-Log "fetching branch '$($cfg.beta)' into $($dir.FullName)"
+$steamGame = Find-SteamGame
+if ($Fetch) {
+    $installed = if ($steamGame) { Get-SteamBranch $steamGame }
+    foreach ($beta in @('public', 'public-beta') | Where-Object { $_ -ne $installed }) {
         try {
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'fetch-branch.ps1') -Beta $cfg.beta -Username $cfg.username -Root $Root -Folder $dir.Name 2>&1 | ForEach-Object { Write-Log "  $_" }
-            if ($LASTEXITCODE -ne 0) { Write-Log "  fetch of '$($cfg.beta)' failed (exit $LASTEXITCODE); continuing with what is on disk" }
-        } catch { Write-Log "  fetch of '$($cfg.beta)' failed: $_" }
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'fetch-branch.ps1') -Beta $beta -Root $Root 2>&1 | ForEach-Object { Write-Log "  $_" }
+            if ($LASTEXITCODE -ne 0) { Write-Log "  fetch of '$beta' failed (exit $LASTEXITCODE); continuing with what is on disk" }
+        } catch { Write-Log "  fetch of '$beta' failed: $_" }
     }
 }
 
@@ -127,11 +117,11 @@ function Add-Install([string]$folder, [string]$source) {
     if (-not $folder) { return }
     $info = Read-ReleaseInfo $folder
     if (-not $info) { return }
-    $branch = Get-BranchFolder $info
+    $branch = Get-ReferenceBranch $folder $info
     if ($installs.Contains($branch)) { return }
     $installs[$branch] = @{ Path = [IO.Path]::GetFullPath($folder); Info = $info; Source = $source }
 }
-Add-Install (Find-SteamGame) 'steam'
+Add-Install $steamGame 'steam'
 foreach ($p in ($env:STS2_BRANCH_PATHS -split ';' | Where-Object { $_ })) { Add-Install $p.Trim().Trim('"') 'STS2_BRANCH_PATHS' }
 if (Test-Path $branchesRoot) { foreach ($dir in Get-ChildItem $branchesRoot -Directory) { Add-Install $dir.FullName 'game-branches' } }
 

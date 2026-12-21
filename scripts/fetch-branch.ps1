@@ -1,89 +1,99 @@
 <#
 .SYNOPSIS
-  Downloads one Steam branch of Slay the Spire 2 into <root>/game-branches/<branch>/ with SteamCMD, without
-  switching the Steam client's own install.
+  Downloads one Steam branch of Slay the Spire 2 into <root>/game-branches/<branch>/ through the running Steam client.
 
 .DESCRIPTION
-  Steam keeps one branch of an app installed, so a second branch needs its own folder. SteamCMD can download any
-  branch the account owns into any folder: this script runs
-    steamcmd +force_install_dir <folder> +login <user> +app_update 2868840 -beta <name> [-betapassword <pw>] validate +quit
-  and afterwards writes <folder>/branch.json ({ beta, username }) so scripts/refresh-branches.ps1 can repeat the
-  download unattended. The folder's release_info.json names the branch, which is how the server discovers it:
-  env_game_version lists it, and ref_refresh_decompiled branch=<name> decompiles it.
+  Steam keeps one branch of a game installed, so a second branch needs its own folder. This hands the signed-in Steam
+  client a `download_depot` console command, waits for it to finish, and moves the files out of Steam's staging folder
+  (steamapps\content). It needs no SteamCMD, password or Steam Guard code, and it never changes the installed game.
 
-  First run: SteamCMD asks for the password and the Steam Guard code in this console; answer them here. SteamCMD
-  caches the session, so later runs (and the scheduled refresh) log in without prompts until Steam invalidates it.
-  Nothing here touches the Steam client's install, the Workshop folder or the reference repo.
+  The newest manifest id of the branch comes from api.steamcmd.net, a public mirror of Steam's app info; only the game's
+  app id is sent. <folder>/branch.json records the branch and manifest, so a run with nothing new exits at once.
 
 .PARAMETER Beta
-  Steam branch name as shown under Properties -> Betas (for example 'beta'). Required.
-
-.PARAMETER Username
-  Steam account that owns the game. Required on the first run; later runs read it from branch.json.
-
-.PARAMETER BetaPassword
-  Access code for a password-protected branch; omitted for open branches.
-
-.PARAMETER SteamCmd
-  Path to steamcmd.exe. Default: the one on PATH, then C:\steamcmd\steamcmd.exe.
+  Steam branch name: 'public' (live, the default) or 'public-beta'.
 
 .PARAMETER Root
-  Workspace root (the folder holding sts2-dev-mcp, decompiled, sts2-mod-boilerplate). Default: this repo's parent.
+  Workspace root (the folder holding sts2-dev-mcp and sts2-mod-boilerplate). Default: this repo's parent.
 
-.PARAMETER Folder
-  Branch folder name under game-branches. Default: the beta name sanitized to [A-Za-z0-9_.-].
+.PARAMETER Force
+  Download again even when the folder already holds the newest manifest.
+
+.PARAMETER TimeoutSeconds
+  How long to wait for Steam to finish the download.
 
 .EXAMPLE
-  powershell -File scripts/fetch-branch.ps1 -Beta beta -Username myaccount
+  powershell -File scripts/fetch-branch.ps1
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$Beta,
-    [string]$Username,
-    [string]$BetaPassword,
-    [string]$SteamCmd,
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
-    [string]$Folder
+    [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Beta = 'public',
+    [string]$Root,
+    [switch]$Force,
+    [int]$TimeoutSeconds = 1800
 )
 
 $ErrorActionPreference = 'Stop'
 $appId = 2868840
+$depotId = 2868841  # windows x64
+. (Join-Path $PSScriptRoot 'lib\depot-log.ps1')
+if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
+$branchesRoot = Join-Path ([IO.Path]::GetFullPath($Root)) 'game-branches'
+$target = Join-Path $branchesRoot $Beta
+$record = Join-Path $target 'branch.json'
 
-if (-not $SteamCmd) {
-    $cmd = Get-Command steamcmd -ErrorAction SilentlyContinue
-    $SteamCmd = if ($cmd) { $cmd.Source } elseif (Test-Path 'C:\steamcmd\steamcmd.exe') { 'C:\steamcmd\steamcmd.exe' } else { $null }
+$response = Invoke-RestMethod "https://api.steamcmd.net/v1/info/$appId" -TimeoutSec 60
+$manifest = [string]$response.data."$appId".depots."$depotId".manifests.$Beta.gid
+# the id goes into a steam command line, so anything but digits is refused
+if ($manifest -notmatch '^\d+$') { throw "No manifest id for branch '$Beta' of app $appId; check the branch name under Properties -> Betas in Steam." }
+
+if (-not $Force -and (Test-Path $record) -and (Get-Content $record -Raw | ConvertFrom-Json).manifest -eq $manifest) {
+    Write-Host "Branch '$Beta' is current (manifest $manifest) at $target"
+    exit 0
 }
-if (-not $SteamCmd -or -not (Test-Path $SteamCmd)) {
-    throw 'steamcmd.exe not found. Download it from https://developer.valvesoftware.com/wiki/SteamCMD, unzip to C:\steamcmd, or pass -SteamCmd.'
+
+$steamKey = Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction Stop
+if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Steam is not running; start it and sign in, then run this again.' }
+$log = Join-Path $steamKey.SteamPath 'logs\console_log.txt'
+
+# lines steam appended after $offset; steam keeps the file open, so it is read with write sharing
+function Read-NewLines([long]$offset) {
+    $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete')
+    try {
+        # a shorter file means steam rotated the log
+        if ($stream.Length -ge $offset) { [void]$stream.Seek($offset, 'Begin') }
+        return @((New-Object IO.StreamReader $stream).ReadToEnd() -split "`r?`n")
+    } finally { $stream.Dispose() }
 }
 
-if (-not $Folder) { $Folder = $Beta -replace '[^A-Za-z0-9_.-]', '_' }
-$target = Join-Path (Join-Path $Root 'game-branches') $Folder
-$config = Join-Path $target 'branch.json'
-if (-not $Username -and (Test-Path $config)) { $Username = (Get-Content $config -Raw | ConvertFrom-Json).username }
-if (-not $Username) { throw 'Pass -Username on the first fetch of a branch; later runs read it from branch.json.' }
+$offset = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
+Write-Host "Downloading branch '$Beta' (manifest $manifest) through the Steam client"
+Start-Process $steamKey.SteamExe -ArgumentList '+download_depot', $appId, $depotId, $manifest
 
-New-Item -ItemType Directory -Force $target | Out-Null
-# the folder holds a second copy of the game; make sure no git repository above it can ever pick it up
-$ignore = Join-Path (Split-Path $target -Parent) '.gitignore'
+$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+$result = $null
+while (-not $result) {
+    if ((Get-Date) -gt $deadline) { throw "Steam did not finish within $TimeoutSeconds s; see $log" }
+    Start-Sleep -Seconds 2
+    if (Test-Path $log) { $result = Find-DepotResult (Read-NewLines $offset) $manifest }
+}
+if ($result.Error) { throw "Steam: $($result.Error)" }
+
+$infoFile = Join-Path $result.Path 'release_info.json'
+if (-not (Test-Path $infoFile) -or -not (Test-Path (Join-Path $result.Path 'data_sts2_windows_x86_64\sts2.dll'))) {
+    throw "The download at $($result.Path) is incomplete."
+}
+$release = Get-Content $infoFile -Raw | ConvertFrom-Json
+
+New-Item -ItemType Directory -Force $branchesRoot | Out-Null
+# a copy of the game must never be picked up by a git repository above it
+$ignore = Join-Path $branchesRoot '.gitignore'
 if (-not (Test-Path $ignore)) { [IO.File]::WriteAllText($ignore, "# game copies fetched by sts2-dev-mcp/scripts/fetch-branch.ps1; never commit`n*`n") }
-
-# steamcmd resolves force_install_dir relative to its own folder unless the path is absolute
-$target = [IO.Path]::GetFullPath($target)
-$args = @('+force_install_dir', $target, '+login', $Username, '+app_update', "$appId", '-beta', $Beta)
-if ($BetaPassword) { $args += @('-betapassword', $BetaPassword) }
-$args += @('validate', '+quit')
-
-Write-Host "Fetching branch '$Beta' of app $appId into $target as $Username (answer any password or Steam Guard prompt below)"
-# interactive on purpose: the first login needs the console. exit code 0 is success; 5 is a failed login, 8 a
-# failed app_update (wrong branch name or password, or the account does not own the game)
-& $SteamCmd @args
-$code = $LASTEXITCODE
-if ($code -ne 0) { throw "steamcmd exited $code. 5 = login failed (password, Steam Guard), 8 = app_update failed (branch name, beta password, ownership)." }
-
-$info = Join-Path $target 'release_info.json'
-if (-not (Test-Path $info)) { throw "steamcmd finished but $info is missing; the download is incomplete." }
-$release = Get-Content $info -Raw | ConvertFrom-Json
-[ordered]@{ beta = $Beta; username = $Username; appId = $appId } | ConvertTo-Json | Set-Content $config -Encoding ASCII
-Write-Host "Branch '$($release.branch)' version $($release.version) ($($release.commit)) is at $target" -ForegroundColor Green
-Write-Host 'Next: ref_refresh_decompiled branch=<name> from a session, or scripts/refresh-branches.ps1 to decompile every stale branch.'
+# only a folder this script wrote is replaced
+if (Test-Path $target) {
+    if (-not (Test-Path $record)) { throw "$target has no branch.json, so it was not made by this script; move it away first." }
+    Remove-Item -Recurse -Force $target
+}
+Move-Item $result.Path $target
+[ordered]@{ beta = $Beta; manifest = $manifest; version = $release.version } | ConvertTo-Json | Set-Content $record -Encoding ASCII
+Write-Host "Branch '$Beta' $($release.version) ($($release.commit)) is at $target" -ForegroundColor Green
