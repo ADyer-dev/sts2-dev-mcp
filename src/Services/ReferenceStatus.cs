@@ -29,11 +29,14 @@ public static class ReferenceStatusProvider
     private static readonly Regex SafeBranch = new("^[A-Za-z0-9_.-]+$", RegexOptions.Compiled);
 
     /// <summary>
-    /// Folder name the decompile script uses for a branch: Steam's default branch reports its own version as the
-    /// branch name and is stored as <c>main</c>; anything else is a beta branch, sanitized to a folder name.
+    /// Folder name the decompile script uses for a branch: <c>main</c> for live (Steam's <c>public</c>), the sanitized
+    /// branch name for anything else. <paramref name="steamBranch"/> decides when known, because live and beta builds
+    /// both report their version tag as the branch in release_info.json.
     /// </summary>
-    public static string BranchFolder(ReleaseInfo? info)
+    public static string BranchFolder(ReleaseInfo? info, string? steamBranch = null)
     {
+        if (!string.IsNullOrEmpty(steamBranch))
+            return steamBranch == "public" ? MainBranch : Regex.Replace(steamBranch, "[^A-Za-z0-9_.-]", "_");
         if (info is null || string.IsNullOrEmpty(info.Branch) || info.Branch == info.Version) return MainBranch;
         return Regex.Replace(info.Branch, "[^A-Za-z0-9_.-]", "_");
     }
