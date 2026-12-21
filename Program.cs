@@ -23,6 +23,8 @@ builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 if (workspace is not null) builder.Services.AddSingleton(workspace);
 else builder.Services.AddSingleton<Workspace>(_ => throw new McpException(problem!));
 builder.Services.AddSingleton<CompendiumStore>();
+// background patch watch: re-decompiles after a game update and keeps the per-mod impact report current
+if (workspace is not null) builder.Services.AddHostedService<Sts2DevMcp.Services.PatchWatch.PatchWatcher>();
 var mcp = builder.Services
     .AddMcpServer(o => o.ServerInfo = new Implementation { Name = "sts2-dev-mcp", Version = Workspace.ServerVersion })
     .WithStdioServerTransport()
