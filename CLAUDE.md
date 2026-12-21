@@ -1,6 +1,6 @@
 # sts2-dev-mcp
 
-C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2 mod-development helpers. Read `../planning/sts2-dev-mcp-plan.md` for the tool inventory and phases; this repo implements phase 1, phase 2a (the `compendium_*` group) and the `workshop_*` group (steam workshop publishing through mega crit's ModUploader).
+C# stdio MCP server (ModelContextProtocol 2.x, .NET 9) exposing Slay the Spire 2 mod-development helpers. Read `docs/reference.md` for the tool inventory; this repo implements phase 1, phase 2a (the `compendium_*` group) and the `workshop_*` group (steam workshop publishing through mega crit's ModUploader).
 
 ## invariants
 
