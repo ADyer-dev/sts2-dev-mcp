@@ -50,7 +50,7 @@ public static class WorkshopTools
     [McpServerTool(Name = "workshop_check_prerequisites"), Description(
         "Check everything a Steam Workshop upload of a mod needs and write the result to <repo>/dist/workshop-prerequisites.json " +
         "(the deploy hook requires a fresh passing stamp). Rows: mod repo shape, committed workshop/workshop.json listing " +
-        "(title, description, visibility, numeric dependencies, content descriptors), preview image under 1 MB, " +
+        "(title, description, visibility, numeric dependencies, content descriptors), preview image under 1 MB, thumbnail replaced (a reminder when it is still the boilerplate's), " +
         "workshop/mod_id.txt (update vs first publish), ModUploader install, Steam client running and logged in, .NET SDK, " +
         "package script. Nothing is built or uploaded.")]
     public static async Task<WorkshopPrerequisitesResult> CheckPrerequisites(
@@ -176,6 +176,11 @@ public static class WorkshopTools
                 bytes < MaxImageBytes ? $"{repo.ModId}/mod_image.png, {bytes:N0} bytes" : $"{repo.ModId}/mod_image.png is {bytes:N0} bytes; steam rejects previews of 1 MB and above"));
         }
 
+        // a reminder, not a blocker: the owner may ship the template image on purpose
+        var templateImage = repo.HasTemplateImage(ws.TemplateImagePath);
+        items.Add(new WorkshopCheckItem("thumbnail", !templateImage, false,
+            templateImage ? $"{repo.ModId}/mod_image.png is still the boilerplate thumbnail; replace it before shipping" : "not the boilerplate thumbnail"));
+
         long? itemId = null;
         try
         {
@@ -216,6 +221,8 @@ public static class WorkshopTools
         var nextStep = ready
             ? "ready: optionally workshop_package to review the staged listing, then workshop_deploy with a changeNote and confirmUpload: true once the owner approves the upload"
             : "fix: " + string.Join(", ", blockers) + "; then run workshop_check_prerequisites again";
+        if (templateImage)
+            nextStep = $"remind the owner to replace the boilerplate thumbnail at {repo.ImagePath} before shipping, and ask whether to stop for that; {nextStep}";
 
         var result = new WorkshopPrerequisitesResult(ready, repo.Root, repo.ModId, version, itemId, firstPublish, items.ToArray(),
             DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), repo.PrerequisiteStampPath, nextStep);
